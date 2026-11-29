@@ -1,0 +1,97 @@
+package io.github.jordanwoodson.tinyscreen
+
+import androidx.compose.ui.unit.IntRect
+import io.github.jordanwoodson.tinyscreen.ui.EdgeInsets
+import io.github.jordanwoodson.tinyscreen.ui.Fold
+import io.github.jordanwoodson.tinyscreen.ui.ScreenLayout
+import io.github.jordanwoodson.tinyscreen.ui.WindowShape
+import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Sizes are the Pixel 11 Pro Fold's: a 1080x2342 cover screen and a 2076x2152 inner one, both at 390 dpi. */
+class WindowLayoutTest {
+    private val cover = WindowShape(widthDp = 443, heightDp = 960)
+    private val inner = WindowShape(widthDp = 851, heightDp = 882)
+    private val innerTurned = WindowShape(widthDp = 882, heightDp = 851)
+
+    @Test
+    fun `the cover screen uses the phone layouts`() {
+        assertEquals(ScreenLayout.Portrait, cover.layout(chatBeside = false))
+        assertEquals(ScreenLayout.Landscape, WindowShape(960, 443).layout(chatBeside = false))
+        // The unfolded setting is about the inner screen only
+        assertEquals(ScreenLayout.Portrait, cover.layout(chatBeside = true))
+        assertFalse(cover.canChooseUnfolded)
+    }
+
+    @Test
+    fun `the inner screen uses the unfolded layouts whichever way it's held`() {
+        for (shape in listOf(inner, innerTurned)) {
+            assertEquals(ScreenLayout.Stacked, shape.layout(chatBeside = false))
+            assertEquals(ScreenLayout.Beside, shape.layout(chatBeside = true))
+            assertTrue(shape.canChooseUnfolded)
+        }
+    }
+
+    @Test
+    fun `half open, the fold decides the layout`() {
+        val tabletop = innerTurned.copy(fold = Fold(horizontal = true, position = 1038))
+        assertEquals(ScreenLayout.Stacked, tabletop.layout(chatBeside = true))
+        assertTrue(tabletop.tabletop)
+        assertFalse(tabletop.canChooseUnfolded)
+
+        val book = inner.copy(fold = Fold(horizontal = false, position = 1038))
+        assertEquals(ScreenLayout.Beside, book.layout(chatBeside = false))
+        assertFalse(book.tabletop)
+    }
+
+    @Test
+    fun `one side of a split screen is a phone again`() {
+        assertEquals(ScreenLayout.Portrait, WindowShape(421, 882).layout(chatBeside = true))
+        assertEquals(ScreenLayout.Landscape, WindowShape(882, 421).layout(chatBeside = false))
+    }
+
+    @Test
+    fun `a wide tablet has no room for chat under a full-width video`() {
+        val tablet = WindowShape(widthDp = 1280, heightDp = 800)
+        assertEquals(ScreenLayout.Beside, tablet.layout(chatBeside = false))
+        assertFalse(tablet.canChooseUnfolded)
+    }
+
+    @Test
+    fun `a hinge only counts where it divides the window`() {
+        assertEquals(Fold(horizontal = false, position = 1038), WindowShape.foldAt(false, 1038, 1038, 2076))
+        // A hinge with a gap is taken at its middle
+        assertEquals(Fold(horizontal = true, position = 1050), WindowShape.foldAt(true, 1000, 1100, 2100))
+        // A split-screen window that ends at the hinge
+        assertNull(WindowShape.foldAt(false, 0, 0, 1026))
+        assertNull(WindowShape.foldAt(false, 1026, 1026, 1026))
+        assertNull(WindowShape.foldAt(true, 0, 0, 0))
+    }
+
+    @Test
+    fun `a pane steps out from under the corner camera along its longer side`() {
+        // The inner screen turned sideways puts the camera in the bottom right corner
+        val camera = IntRect(2016, 1940, 2152, 2076)
+        val wideChat = IntRect(756, 1038, 2152, 2076)
+        assertEquals(EdgeInsets(right = 136), clearOfCutouts(wideChat, listOf(camera)))
+
+        // Upright it's in the top right corner, over the top of a tall chat column
+        val cameraUpright = IntRect(1940, 0, 2076, 136)
+        val tallChat = IntRect(1330, 80, 2076, 2076)
+        assertEquals(EdgeInsets(top = 56), clearOfCutouts(tallChat, listOf(cameraUpright)))
+    }
+
+    @Test
+    fun `panes away from the camera stay where they are`() {
+        val camera = IntRect(1940, 0, 2076, 136)
+        assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 1248, 756, 2076), listOf(camera)))
+        assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 136, 2076, 2076), listOf(camera)))
+        // Displays without a cutout report empty rectangles
+        assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 0, 2076, 2076), listOf(IntRect(0, 0, 0, 0))))
+        assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 0, 2076, 2076), emptyList()))
+    }
+}

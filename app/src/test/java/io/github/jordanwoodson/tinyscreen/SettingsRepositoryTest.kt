@@ -53,6 +53,8 @@ class SettingsRepositoryTest {
         chatOnLeft = true,
         chatWidthFraction = 0.5f,
         landscapeChatVisible = false,
+        unfoldedChatBeside = true,
+        unfoldedChatWidthFraction = 0.45f,
         showTopEmbeds = false,
         preferredPlatform = PlatformPreference.Twitch,
         qualityWifi = Quality.SOURCE,

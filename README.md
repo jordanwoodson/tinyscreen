@@ -2,7 +2,8 @@
 
 A native Android client for [destiny.gg/bigscreen](https://www.destiny.gg/bigscreen): the stream, chat and
 everything around them, built with Kotlin, Jetpack Compose (Material 3) and Media3/ExoPlayer.
-Tuned for the Motorola Edge 2025 on Android 16 (works on Android 12+).
+Built for the Pixel 11 Pro Fold on Android 16, with layouts for its cover screen and its inner screen,
+and it works on other phones, foldables and tablets on Android 12+.
 
 Unofficial — not affiliated with destiny.gg.
 
@@ -31,7 +32,8 @@ Unofficial — not affiliated with destiny.gg.
   The history stays on this device and can be cleared from that menu.
 - The native player's settings offer captions and alternate audio when the video includes those tracks.
   It remembers the languages you select. Reloading a VOD preserves its position and play/pause state.
-- Fullscreen landscape with swipe gestures for brightness (left) and volume (right).
+- Fullscreen with swipe gestures for brightness (left) and volume (right): landscape on a phone, the
+  whole inner screen when unfolded.
 - Picture-in-picture (auto when you go home), background audio with media notification and lock-screen
   controls, low-latency live playback.
 
@@ -60,11 +62,26 @@ Unofficial — not affiliated with destiny.gg.
   Google may refuse sign-in inside the app; the YouTube tab offers the YouTube app instead.
 
 **Layout**
+
+Folded (the cover screen, or any phone):
 - Portrait: stream, info, top embeds and chat stacked like the site on mobile. The strip above chat has
   the app menu, the chat tabs and a **⋮** menu: Reconnect chat, Cinema Mode (hides the stream info) and
   Chat only (chat with a mini player).
 - Landscape: chat beside the stream with a drag handle; the same **⋮** menu has Swap sides and Hide chat.
   With chat hidden, the player's controls bring back the menu and chat.
+
+Unfolded (the inner screen, or a tablet), whichever way it's held:
+- The video runs the full width of the screen. Under it, the stream's info and the top embeds (a list,
+  with each stream's title) sit beside chat, whose buttons move in next to its input.
+- **⋮ → Chat beside video** runs chat down one side instead, at a width you drag, with the info and
+  top embeds under a smaller video. **Chat under video** goes back. Cinema Mode and Swap sides work in both.
+- Half open on a table, the video stands on the upper half and everything else lies on the lower one.
+  Half open like a book, the video and info take one page and chat the other. Nothing straddles the hinge.
+- The player's fullscreen button gives the video the whole inner screen; Back returns.
+- The inner screen's corner camera moves only the pane it would cover, rather than costing the whole
+  layout a strip along that edge.
+
+Folding and unfolding keep the stream playing and chat where it was.
 
 **Settings** are grouped into Playback, Chat, Highlights and filters, Notifications, and Layout and
 appearance, with a search across all of them. Tagged users can be edited there as well as with `/tag`.

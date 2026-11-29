@@ -65,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -94,6 +96,9 @@ import java.text.SimpleDateFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+
+/** From this width chat's buttons fit beside its input. */
+private val WIDE_CHAT = 480.dp
 
 @Composable
 fun NativeChat(
@@ -216,7 +221,35 @@ fun NativeChat(
 
     val scheme = MaterialTheme.colorScheme
     val pin = pinned
-    Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { inViewport = it }.background(scheme.surfaceContainerLowest)) {
+    // Under a full-width video on an unfolded screen chat is wide and short: its buttons go beside the
+    // input instead of taking a row of their own from the messages
+    val density = LocalDensity.current
+    var wide by remember { mutableStateOf(false) }
+    val emoteAndWhisperButtons: @Composable () -> Unit = {
+        IconButton(onClick = { showEmotes = true }) { Icon(Icons.Filled.EmojiEmotions, "Emotes", tint = scheme.onSurfaceVariant) }
+        IconButton(onClick = onWhispers) {
+            BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) {
+                Icon(Icons.Filled.Mail, "Whispers", tint = scheme.onSurfaceVariant)
+            }
+        }
+    }
+    val filterAndUserButtons: @Composable () -> Unit = {
+        // A filter, drawn as one; the chip over chat says what it's doing while it's on
+        IconToggleButton(checked = watchingFocus, onCheckedChange = { chat.setWatchingOnly(it) }) {
+            Icon(
+                Icons.Filled.FilterAlt,
+                "Only show people watching the same stream",
+                tint = if (watchingFocus) scheme.primary else scheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = { showUsers = true }) { Icon(Icons.Filled.People, "Users", tint = scheme.onSurfaceVariant) }
+    }
+    Column(
+        modifier
+            .onVisibilityChanged(minFractionVisible = 0.01f) { inViewport = it }
+            .onSizeChanged { wide = it.width >= with(density) { WIDE_CHAT.roundToPx() } }
+            .background(scheme.surfaceContainerLowest),
+    ) {
         if (events.isNotEmpty()) EventBar(events, onClick = { expandedEvent = if (expandedEvent?.uuid == it.uuid) null else it })
         poll?.let { PollPanel(it, onVote = chat::vote, onClose = chat::dismissPoll, fontSize = ctx.fontSize) }
         if (pin != null && pin.uuid !in dismissed) {
@@ -299,27 +332,18 @@ fun NativeChat(
                 scope.launch { if (chat.submit(text) && input.text == text) input = TextFieldValue("") }
             },
             onLogin = onLogin,
+            before = emoteAndWhisperButtons.takeIf { wide },
+            after = filterAndUserButtons.takeIf { wide },
         )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { showEmotes = true }) { Icon(Icons.Filled.EmojiEmotions, "Emotes", tint = scheme.onSurfaceVariant) }
-            IconButton(onClick = onWhispers) {
-                BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) {
-                    Icon(Icons.Filled.Mail, "Whispers", tint = scheme.onSurfaceVariant)
-                }
+        if (!wide) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                emoteAndWhisperButtons()
+                Spacer(Modifier.weight(1f))
+                filterAndUserButtons()
             }
-            Spacer(Modifier.weight(1f))
-            // A filter, drawn as one; the chip over chat says what it's doing while it's on
-            IconToggleButton(checked = watchingFocus, onCheckedChange = { chat.setWatchingOnly(it) }) {
-                Icon(
-                    Icons.Filled.FilterAlt,
-                    "Only show people watching the same stream",
-                    tint = if (watchingFocus) scheme.primary else scheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { showUsers = true }) { Icon(Icons.Filled.People, "Users", tint = scheme.onSurfaceVariant) }
         }
     }
 
@@ -433,6 +457,9 @@ private fun ChatInput(
     settings: AppSettings,
     onSend: () -> Unit,
     onLogin: () -> Unit,
+    /** Chat's buttons, on either side of the field when chat is wide enough to hold them in one row. */
+    before: (@Composable () -> Unit)?,
+    after: (@Composable () -> Unit)?,
 ) {
     val me by chat.me.collectAsStateWithLifecycle()
     val muteEnds by chat.muteEndsAt.collectAsStateWithLifecycle()
@@ -452,10 +479,12 @@ private fun ChatInput(
     }
     val subLocked = subOnly > 0 && me?.isPrivileged != true && (me?.subTier ?: 0) < subOnly
     val container = MaterialTheme.colorScheme.surfaceContainer
+    val inline = before != null || after != null
     Row(
-        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
+        Modifier.fillMaxWidth().padding(start = if (inline) 4.dp else 6.dp, end = if (inline) 4.dp else 6.dp, top = 4.dp, bottom = if (inline) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        before?.invoke()
         TextField(
             value = value,
             onValueChange = onValueChange,
@@ -494,6 +523,7 @@ private fun ChatInput(
                 Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (ready) MaterialTheme.colorScheme.primary else LocalContentColor.current)
             }
         }
+        after?.invoke()
     }
 }
 

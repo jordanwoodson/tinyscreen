@@ -67,6 +67,10 @@ data class AppSettings(
     val chatOnLeft: Boolean = false,
     val chatWidthFraction: Float = 0.34f,
     val landscapeChatVisible: Boolean = true,
+    /** Unfolded (a foldable's inner screen, a tablet): chat down the side instead of under a full-width video. */
+    val unfoldedChatBeside: Boolean = false,
+    /** Chat's share of the width in that side-by-side layout. */
+    val unfoldedChatWidthFraction: Float = 0.36f,
     val showTopEmbeds: Boolean = true,
     // Playback
     val preferredPlatform: PlatformPreference = PlatformPreference.Auto,
@@ -128,6 +132,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val chatOnLeft = booleanPreferencesKey("chat_on_left")
         val chatWidth = floatPreferencesKey("chat_width")
         val landscapeChatVisible = booleanPreferencesKey("landscape_chat_visible")
+        val unfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside")
+        val unfoldedChatWidth = floatPreferencesKey("unfolded_chat_width")
         val showTopEmbeds = booleanPreferencesKey("show_top_embeds")
         val preferredPlatform = stringPreferencesKey("preferred_platform")
         /** The old single "quality cap", read once to seed the Wi-Fi and mobile settings. */
@@ -182,6 +188,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             chatOnLeft = this[Keys.chatOnLeft] ?: d.chatOnLeft,
             chatWidthFraction = this[Keys.chatWidth] ?: d.chatWidthFraction,
             landscapeChatVisible = this[Keys.landscapeChatVisible] ?: d.landscapeChatVisible,
+            unfoldedChatBeside = this[Keys.unfoldedChatBeside] ?: d.unfoldedChatBeside,
+            unfoldedChatWidthFraction = this[Keys.unfoldedChatWidth] ?: d.unfoldedChatWidthFraction,
             showTopEmbeds = this[Keys.showTopEmbeds] ?: d.showTopEmbeds,
             preferredPlatform = this[Keys.preferredPlatform]
                 ?.let { runCatching { PlatformPreference.valueOf(it) }.getOrNull() }
@@ -243,6 +251,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         this[Keys.chatOnLeft] = s.chatOnLeft
         this[Keys.chatWidth] = s.chatWidthFraction
         this[Keys.landscapeChatVisible] = s.landscapeChatVisible
+        this[Keys.unfoldedChatBeside] = s.unfoldedChatBeside
+        this[Keys.unfoldedChatWidth] = s.unfoldedChatWidthFraction
         this[Keys.showTopEmbeds] = s.showTopEmbeds
         this[Keys.preferredPlatform] = s.preferredPlatform.name
         remove(Keys.legacyQuality)

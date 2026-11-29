@@ -30,14 +30,20 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowMetricsCalculator
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.jordanwoodson.tinyscreen.chat.ChatNotifier
 import io.github.jordanwoodson.tinyscreen.player.PlaybackService
 import io.github.jordanwoodson.tinyscreen.ui.TinyscreenRoot
+import io.github.jordanwoodson.tinyscreen.ui.WindowShape
 import io.github.jordanwoodson.tinyscreen.web.WebEmbedHolder
 import io.github.jordanwoodson.tinyscreen.web.isBigscreenLink
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,9 +52,10 @@ import kotlinx.coroutines.launch
 /** What the Compose UI can ask of the hosting activity. */
 interface HostActions {
     fun enterPip()
+    /** Turns a phone sideways, or back upright; unfolded, fills the screen with the video instead. */
     fun setFullscreen(fullscreen: Boolean)
-    /** Whether [setFullscreen] can turn the phone: not in split-screen, PiP or on large screens. Compose-observable. */
-    val canRotate: Boolean
+    /** Whether [setFullscreen] does anything: not for a phone-sized window in split-screen or PiP. Compose-observable. */
+    val canFullscreen: Boolean
     fun setVideoBounds(bounds: Rect?)
     fun openExternal(url: String)
 }
@@ -59,15 +66,22 @@ class MainActivity : ComponentActivity(), HostActions {
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     val inPip = mutableStateOf(false)
-    /** The window is wider than it's tall, so the UI uses the landscape layout. */
-    val isLandscape = mutableStateOf(false)
+    /** The window's size and fold, which decide the layout: see [WindowShape.layout]. */
+    val windowShape = mutableStateOf(WindowShape())
     /**
-     * The landscape layout fills the screen and turning the phone back to portrait is possible. Not in
-     * split-screen, freeform windows or on large screens, where Android ignores orientation requests.
+     * The video has the screen and Back gives it up again. On a phone that's the landscape layout,
+     * left by turning back to portrait: not in split-screen or freeform windows, where Android ignores
+     * orientation requests. It ignores them on large screens too, so unfolded it's [immersive].
      */
     val isFullscreen = mutableStateOf(false)
-    private val canRotateState = mutableStateOf(true)
-    override val canRotate: Boolean get() = canRotateState.value
+    private val canFullscreenState = mutableStateOf(true)
+    override val canFullscreen: Boolean get() = canFullscreenState.value
+    /** Camera cutouts, in window pixels: the unfolded layouts move only the pane under the corner one. */
+    val cutouts = mutableStateOf<List<Rect>>(emptyList())
+    /** Unfolded, the video was given the whole window. */
+    private var immersive = false
+    /** The hinge, while the window spans it. */
+    private var foldingFeature: FoldingFeature? = null
 
     /** Links handed to the app (deep links, shares) waiting to be opened by the UI. */
     val incomingLinks = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
@@ -118,6 +132,10 @@ class MainActivity : ComponentActivity(), HostActions {
         )
         super.onCreate(savedInstanceState)
         updateWindowState(resources.configuration)
+        window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+            cutouts.value = insets.displayCutout?.boundingRects.orEmpty()
+            view.onApplyWindowInsets(insets)
+        }
         webEmbed.attach(this, openUrl = ::openExternal, showFullscreen = ::showWebFullscreen)
         addOnPictureInPictureModeChangedListener(pipListener)
         addOnMultiWindowModeChangedListener(multiWindowListener)
@@ -127,6 +145,14 @@ class MainActivity : ComponentActivity(), HostActions {
         }
         lifecycleScope.launch {
             webEmbed.playing.collect { onPlayingChanged() }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { info ->
+                    foldingFeature = info.displayFeatures.firstNotNullOfOrNull { it as? FoldingFeature }
+                    updateWindowState(resources.configuration)
+                }
+            }
         }
 
         setContent {
@@ -220,20 +246,39 @@ class MainActivity : ComponentActivity(), HostActions {
     }
 
     private fun updateWindowState(config: Configuration) {
-        isLandscape.value = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-        canRotateState.value = canRotate(config)
-        isFullscreen.value = isLandscape.value && canRotateState.value
+        val bounds = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this).bounds
+        val density = resources.displayMetrics.density
+        val shape = WindowShape(
+            widthDp = (bounds.width() / density).toInt(),
+            heightDp = (bounds.height() / density).toInt(),
+            // Only a half-open hinge divides the window; opened flat, the screen is one surface
+            fold = foldingFeature?.takeIf { it.isSeparating }?.let { hinge ->
+                val horizontal = hinge.orientation == FoldingFeature.Orientation.HORIZONTAL
+                if (horizontal) WindowShape.foldAt(true, hinge.bounds.top, hinge.bounds.bottom, bounds.height())
+                else WindowShape.foldAt(false, hinge.bounds.left, hinge.bounds.right, bounds.width())
+            },
+        )
+        windowShape.value = shape
+        // Folding shut, or into a split screen, leaves the phone layouts: fullscreen there is landscape
+        if (!shape.large || isInPictureInPictureMode) immersive = false
+        val phoneLandscape = !shape.large && shape.widthDp > shape.heightDp
+        canFullscreenState.value = if (shape.large) !isInPictureInPictureMode else canRotate(config)
+        isFullscreen.value = if (shape.large) immersive else phoneLandscape && canRotate(config)
+        // Sideways on a phone and propped half open, the video gets the status bar's room as well
+        hideSystemBars = if (shape.large) immersive || shape.tabletop else phoneLandscape
         applySystemBars()
     }
 
     /** Whether orientation requests take effect: Android ignores them in multi-window and on large screens. */
     private fun canRotate(config: Configuration = resources.configuration): Boolean =
-        !isInMultiWindowMode && !isInPictureInPictureMode && config.smallestScreenWidthDp < 600
+        !isInMultiWindowMode && !isInPictureInPictureMode && config.smallestScreenWidthDp < WindowShape.LARGE_MIN_DP
+
+    private var hideSystemBars = false
 
     private fun applySystemBars() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (isLandscape.value || webFullscreenView != null) {
+        if (hideSystemBars || webFullscreenView != null) {
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
@@ -252,8 +297,17 @@ class MainActivity : ComponentActivity(), HostActions {
     }
 
     override fun setFullscreen(fullscreen: Boolean) {
+        if (windowShape.value.large) {
+            immersive = fullscreen
+            updateWindowState(resources.configuration)
+        } else {
+            rotate(landscape = fullscreen)
+        }
+    }
+
+    private fun rotate(landscape: Boolean) {
         if (!canRotate()) return
-        val target = if (fullscreen) {
+        val target = if (landscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -302,13 +356,15 @@ class MainActivity : ComponentActivity(), HostActions {
             decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             // Added last, so Back leaves the player's fullscreen before anything else
             webFullscreenBack = onBackPressedDispatcher.addCallback(this) { webEmbed.exitFullscreen() }
-            if (!isLandscape.value) {
+            // Unfolded there's nothing to turn: the view already has the whole inner screen
+            val shape = windowShape.value
+            if (shape.widthDp <= shape.heightDp && canRotate()) {
                 rotatedForWebFullscreen = true
-                setFullscreen(true)
+                rotate(landscape = true)
             }
         } else if (rotatedForWebFullscreen) {
             rotatedForWebFullscreen = false
-            setFullscreen(false)
+            rotate(landscape = false)
         }
         applySystemBars()
     }

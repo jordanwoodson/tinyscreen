@@ -114,6 +114,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.window)
     implementation(libs.androidx.browser)
 
     implementation(platform(libs.androidx.compose.bom))

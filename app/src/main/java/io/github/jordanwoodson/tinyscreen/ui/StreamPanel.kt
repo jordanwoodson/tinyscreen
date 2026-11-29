@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -152,6 +156,8 @@ fun StreamControls(
     onTogglePlayer: () -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
+    /** In a narrow column, where buttons beside the title would squeeze it to a few words. */
+    buttonsBelowTitle: Boolean = false,
 ) {
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 12.dp, top = 8.dp)) {
         Row(
@@ -201,21 +207,16 @@ fun StreamControls(
             is Content.Live -> content.entry.statusText ?: "Destiny is live"
             Content.Offline -> "Destiny is offline"
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-            )
-            // What you can do with what's playing sits beside its title; everything else is under More
+        // What you can do with what's playing sits by its title; everything else is under More
+        val buttons: @Composable (Modifier) -> Unit = { first ->
             if (content is Content.Embedded) {
-                TitleButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed)
+                TitleButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed, modifier = first)
             }
             if (content is Content.Live && content.allLive.size >= 2) {
-                TitleButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform)
+                TitleButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform, modifier = first)
             }
+        }
+        val more: @Composable () -> Unit = {
             var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -275,6 +276,33 @@ fun StreamControls(
                 }
             }
         }
+        val hasButtons = content is Content.Embedded || (content is Content.Live && content.allLive.size >= 2)
+        if (buttonsBelowTitle && hasButtons) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                buttons(Modifier)
+                Spacer(Modifier.weight(1f))
+                more()
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                )
+                buttons(Modifier.padding(start = 8.dp))
+                more()
+            }
+        }
     }
 }
 
@@ -296,11 +324,11 @@ fun platformPageUrl(embed: Embed): String? = when (embed.platform) {
 
 /** Compact to look at, with the button's usual 48dp touch target around it. */
 @Composable
-private fun TitleButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun TitleButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedButton(
         onClick = onClick,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        modifier = Modifier.padding(start = 8.dp),
+        modifier = modifier,
     ) {
         Icon(icon, null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
@@ -354,17 +382,80 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
     }
 }
 
+/**
+ * The top embeds as a list, for the unfolded layouts' column of stream details: as many columns as
+ * fit, each stream on a row of its own with room for its whole name.
+ */
+@Composable
+fun TopEmbedsGrid(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.background(scheme.surfaceContainerLow)) {
+        Text(
+            "Top embeds",
+            color = scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
+        )
+        if (embeds.isEmpty()) {
+            Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+            return@Column
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 200.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        ) {
+            items(embeds) { e ->
+                val selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true
+                val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Tab) { onSelect(e.embed) }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
+                        platformIcon(e.platform)?.let { Icon(painterResource(it), null, tint = tint, modifier = Modifier.size(14.dp)) }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(e.displayName, color = tint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // The strip has no room to say what each stream is; a list does
+                        e.metadata?.title?.takeIf { it.isNotBlank() }?.let { title ->
+                            Text(title, color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("${e.count}", color = tint.copy(alpha = 0.75f), fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
 /** Sleeping Destiny with the latest VOD card, as on the site when offline. */
 @Composable
 fun OfflinePanel(vod: LatestVod?, onOpenVod: (String) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.background(Color(0xFF18428D))) {
         val desat = remember { ColorMatrix().apply { setToSaturation(0.3f) } }
+        val cardWidth = minOf(300.dp, maxWidth * 0.6f)
+        val centred = minOf(360.dp, maxWidth / 2)
+        // In a narrow player (the cover screen, one page of a half-open fold) the VOD card would lie
+        // over Destiny's face: he moves to the corner the card leaves free
+        val beside = minOf(centred, maxWidth - cardWidth - 28.dp, maxHeight).coerceAtLeast(96.dp)
+        val crowded = vod?.embedUrl != null && (maxWidth - centred) / 2 < cardWidth + 20.dp && maxHeight < 320.dp
         // Bundled: the site's copy has a hashed file name that changes with each of their deploys
         Image(
             painter = painterResource(R.drawable.sleeping_destiny),
             contentDescription = "Destiny is offline",
             colorFilter = ColorFilter.colorMatrix(desat),
-            modifier = Modifier.align(Alignment.Center).width(minOf(360.dp, maxWidth / 2)).aspectRatio(1f),
+            modifier = Modifier.align(if (crowded) Alignment.BottomEnd else Alignment.Center).width(if (crowded) beside else centred).aspectRatio(1f),
             contentScale = ContentScale.Fit,
         )
         if (vod?.embedUrl != null) {
@@ -374,7 +465,7 @@ fun OfflinePanel(vod: LatestVod?, onOpenVod: (String) -> Unit, modifier: Modifie
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
-                    .widthIn(max = minOf(300.dp, maxWidth * 0.6f))
+                    .widthIn(max = cardWidth)
                     .clickable { onOpenVod(vod.embedUrl) },
             ) {
                 Column(Modifier.padding(8.dp)) {

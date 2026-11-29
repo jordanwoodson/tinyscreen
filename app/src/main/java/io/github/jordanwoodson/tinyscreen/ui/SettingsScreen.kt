@@ -248,8 +248,11 @@ fun SettingsScreen(
             if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
         }
 
-        toggle(SettingsPage.Look, "Chat on the left", "Landscape layout, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
+        toggle(SettingsPage.Look, "Chat on the left", "Landscape and unfolded layouts, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
         toggle(SettingsPage.Look, "Show chat in landscape", null, settings.landscapeChatVisible) { v -> onChange { it.copy(landscapeChatVisible = v) } }
+        toggle(SettingsPage.Look, "Chat beside the video when unfolded", "Foldable inner screens and tablets. Off puts chat under a full-width video", settings.unfoldedChatBeside) { v ->
+            onChange { it.copy(unfoldedChatBeside = v) }
+        }
         toggle(SettingsPage.Look, "Show top embeds", "The list of streams chat is watching", settings.showTopEmbeds) { v -> onChange { it.copy(showTopEmbeds = v) } }
         toggle(SettingsPage.Look, "Material You colours", "Use your wallpaper colours", settings.dynamicColor) { v -> onChange { it.copy(dynamicColor = v) } }
         toggle(SettingsPage.Look, "Pure black", "For OLED screens", settings.pureBlack) { v -> onChange { it.copy(pureBlack = v) } }
@@ -267,7 +270,7 @@ fun SettingsScreen(
     ) { padding ->
         val current = page
         val search = query.trim()
-        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
             if (current != null) {
                 val shown = entries.filter { it.page == current }
                 items(shown.size) { shown[it].content() }
@@ -370,7 +373,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
     Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),
     Notifications("Notifications", "Whispers and mentions while the app is in the background", Icons.Filled.Notifications),
-    Look("Layout and appearance", "Landscape chat, top embeds, colours", Icons.Filled.Palette),
+    Look("Layout and appearance", "Landscape and unfolded chat, top embeds, colours", Icons.Filled.Palette),
 }
 
 /** One setting: the page it lives on, the [words] search looks through, and its row. */

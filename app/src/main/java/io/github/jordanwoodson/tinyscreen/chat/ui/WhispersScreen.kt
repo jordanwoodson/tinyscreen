@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
+import io.github.jordanwoodson.tinyscreen.ui.readableWidth
 import io.github.jordanwoodson.tinyscreen.chat.WhisperState
 import io.github.jordanwoodson.tinyscreen.ui.fromNow
 import java.text.DateFormat
@@ -123,7 +124,7 @@ fun WhispersScreen(inPip: Boolean, onBack: () -> Unit, onLogin: () -> Unit) {
         }
         val nick = open
         if (nick == null) {
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxSize().padding(padding).readableWidth()) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -171,7 +172,7 @@ fun WhispersScreen(inPip: Boolean, onBack: () -> Unit, onLogin: () -> Unit) {
             var draft by remember(me?.key, nick) { mutableStateOf("") }
             val listState = rememberLazyListState()
             LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
-            Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            Column(Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                     items(messages) { m ->
                         val mine = m.from.equals(me?.nick, ignoreCase = true)

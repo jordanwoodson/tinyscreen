@@ -1,0 +1,107 @@
+package io.github.jordanwoodson.tinyscreen.ui
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+
+/**
+ * A fold the window is bent along: the device is half open, so the two sides face different ways.
+ * [position] is in pixels from the window's top ([horizontal]) or left edge.
+ */
+data class Fold(val horizontal: Boolean, val position: Int)
+
+/** The app window: its size, and the fold across it while the device is half open. */
+data class WindowShape(val widthDp: Int = 0, val heightDp: Int = 0, val fold: Fold? = null) {
+    /**
+     * Room for the unfolded layouts: a foldable's inner screen or a tablet, not a phone or one side
+     * of a split screen.
+     */
+    val large: Boolean get() = minOf(widthDp, heightDp) >= LARGE_MIN_DP
+
+    /** A 16:9 video across the full width still leaves chat enough height beneath it. */
+    val stackedFits: Boolean get() = heightDp - widthDp * 9 / 16 >= STACKED_MIN_BELOW_DP
+
+    /** Flat and roomy either way, so which unfolded layout to use is the user's choice. */
+    val canChooseUnfolded: Boolean get() = large && fold == null && stackedFits
+
+    /** Propped half open like a laptop: the video stands on the upper half. */
+    val tabletop: Boolean get() = large && fold?.horizontal == true
+
+    fun layout(chatBeside: Boolean): ScreenLayout = when {
+        !large -> if (widthDp > heightDp) ScreenLayout.Landscape else ScreenLayout.Portrait
+        // Half open, nothing straddles the fold: video above it on a table, chat across it like a book
+        fold != null -> if (fold.horizontal) ScreenLayout.Stacked else ScreenLayout.Beside
+        !stackedFits || chatBeside -> ScreenLayout.Beside
+        else -> ScreenLayout.Stacked
+    }
+
+    companion object {
+        const val LARGE_MIN_DP = 600
+        const val STACKED_MIN_BELOW_DP = 300
+
+        /**
+         * The [Fold] for a hinge at [start]..[end] along a window [extent] pixels long, or null when it
+         * doesn't divide the window into two usable sides (a split-screen window ending at the hinge).
+         */
+        fun foldAt(horizontal: Boolean, start: Int, end: Int, extent: Int): Fold? {
+            val middle = (start + end) / 2
+            if (extent <= 0 || middle < extent / 4 || middle > extent * 3 / 4) return null
+            return Fold(horizontal, middle)
+        }
+    }
+}
+
+enum class ScreenLayout {
+    /** Phone upright: video, details, top embeds and chat in one column. */
+    Portrait,
+
+    /** Phone sideways: the video fills the screen with chat beside it. */
+    Landscape,
+
+    /** Unfolded: the video across the full width, with the stream's details and chat side by side under it. */
+    Stacked,
+
+    /** Unfolded: chat down one side, the video and the stream's details down the other. */
+    Beside,
+}
+
+/** How far to pull each of a pane's edges in, in pixels. */
+data class EdgeInsets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0)
+
+/**
+ * What it takes for [pane] to clear the camera [cutouts] it lies under. The inner screen's camera
+ * sits in a corner, so padding a whole edge of the window for it would cost every pane a strip;
+ * instead only the pane under it moves, along whichever side it has more of to give.
+ */
+fun clearOfCutouts(pane: IntRect, cutouts: List<IntRect>): EdgeInsets {
+    var left = 0
+    var top = 0
+    var right = 0
+    var bottom = 0
+    for (cutout in cutouts) {
+        if (cutout.isEmpty || pane.isEmpty || !cutout.overlaps(pane)) continue
+        val fromLeft = cutout.right - pane.left
+        val fromRight = pane.right - cutout.left
+        val fromTop = cutout.bottom - pane.top
+        val fromBottom = pane.bottom - cutout.top
+        val sideways = minOf(fromLeft, fromRight)
+        val upright = minOf(fromTop, fromBottom)
+        // The smaller share of the pane: its width against its height
+        if (sideways.toLong() * pane.height <= upright.toLong() * pane.width) {
+            if (fromLeft <= fromRight) left = maxOf(left, fromLeft) else right = maxOf(right, fromRight)
+        } else {
+            if (fromTop <= fromBottom) top = maxOf(top, fromTop) else bottom = maxOf(bottom, fromBottom)
+        }
+    }
+    return EdgeInsets(left, top, right, bottom)
+}
+
+/**
+ * Lists and forms stop growing here and sit centred: across an unfolded screen, a row's label and
+ * the switch at its other end are a hand apart.
+ */
+fun Modifier.readableWidth(): Modifier = wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()

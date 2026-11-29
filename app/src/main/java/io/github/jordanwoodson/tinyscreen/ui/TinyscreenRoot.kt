@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -39,7 +40,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -97,6 +101,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -137,7 +142,7 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
         val vm: BigscreenViewModel = viewModel()
         val webEmbed: WebEmbedHolder = viewModel()
         val inPip by activity.inPip
-        val landscape by activity.isLandscape
+        val shape by activity.windowShape
         val fullscreen by activity.isFullscreen
         // Settings, Login and Whispers cover the main screen instead of replacing it, so the stream
         // keeps playing and chat keeps its place, scroll and open sheets
@@ -193,7 +198,7 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                     webEmbed = webEmbed,
                     settings = settings,
                     inPip = inPip,
-                    landscape = landscape,
+                    shape = shape,
                     fullscreen = fullscreen,
                     overlayOpen = overlay != null,
                     snackbar = snackbar,
@@ -258,8 +263,8 @@ private fun MainScreen(
     webEmbed: WebEmbedHolder,
     settings: AppSettings,
     inPip: Boolean,
-    landscape: Boolean,
-    /** Landscape that Back can leave by turning the phone back to portrait; see [MainActivity.isFullscreen]. */
+    shape: WindowShape,
+    /** The video has the screen and Back gives it up again; see [MainActivity.isFullscreen]. */
     fullscreen: Boolean,
     overlayOpen: Boolean,
     snackbar: SnackbarHostState,
@@ -278,6 +283,7 @@ private fun MainScreen(
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     var cinema by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
+    val layout = shape.layout(chatBeside = settings.unfoldedChatBeside)
 
     val playback by vm.playback.collectAsState()
     LaunchedEffect(playback) {
@@ -297,18 +303,19 @@ private fun MainScreen(
     LaunchedEffect(inPip) { if (inPip) drawer.snapTo(DrawerValue.Closed) }
 
     BackHandler(enabled = !overlayOpen && drawer.isOpen) { scope.launch { drawer.close() } }
-    // In split-screen or on a large screen Android ignores the request, so Back has to leave as usual
+    // In split-screen Android ignores the request to turn, so Back has to leave as usual
     BackHandler(enabled = !overlayOpen && fullscreen && !drawer.isOpen) { host.setFullscreen(false) }
-    BackHandler(enabled = !overlayOpen && chatOnly && !landscape) { chatOnly = false }
+    BackHandler(enabled = !overlayOpen && chatOnly && layout == ScreenLayout.Portrait) { chatOnly = false }
 
     val openEmbed: (Embed) -> Unit = remember(vm) { { embed -> vm.setEmbed(embed); chatOnly = false } }
 
     // The stream and chat are each built in exactly one place and moved between the portrait,
-    // landscape and picture-in-picture layouts, so switching layouts never reloads a web player or
-    // resets chat. Both are remembered once, so they only capture stable values.
+    // landscape, unfolded and picture-in-picture layouts, so turning, folding or unfolding the phone
+    // never reloads a web player or resets chat. Both are remembered once, so they only capture
+    // stable values.
     val stream = remember(vm, host, webEmbed) {
-        movableContentOf { modifier: Modifier, inPip: Boolean, fullscreen: Boolean, onMenu: (() -> Unit)? ->
-            StreamArea(vm = vm, host = host, webEmbed = webEmbed, inPip = inPip, isFullscreen = fullscreen, onMenu = onMenu, modifier = modifier)
+        movableContentOf { modifier: Modifier, slot: StreamSlot ->
+            StreamArea(vm = vm, host = host, webEmbed = webEmbed, slot = slot, modifier = modifier)
         }
     }
     val currentOnLogin by rememberUpdatedState(onLogin)
@@ -394,11 +401,51 @@ private fun MainScreen(
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (inPip) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    stream(Modifier.fillMaxSize(), true, false, null)
+                    stream(Modifier.fillMaxSize(), StreamSlot(inPip = true))
                     // Chat stays loaded behind the picture-in-picture window
                     chat(Modifier.fillMaxSize().composedButHidden(), ChatBar(openMenu, reconnect))
                 }
-            } else if (landscape) {
+            } else if (layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside) {
+                val embeds by vm.embeds.collectAsState()
+                val content by vm.content.collectAsState()
+                val items = buildList {
+                    add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) { cinema = !cinema })
+                    // Half open, the fold decides; flat, it's a choice between a bigger video and more chat
+                    if (shape.canChooseUnfolded) {
+                        add(
+                            if (layout == ScreenLayout.Beside) ChatBarItem("Chat under video", Icons.Filled.ViewAgenda) { graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatBeside = false) } }
+                            else ChatBarItem("Chat beside video", Icons.AutoMirrored.Filled.ViewSidebar) { graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatBeside = true) } },
+                        )
+                    }
+                    add(ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) { graph.settings.launchUpdate(graph.scope) { it.copy(chatOnLeft = !it.chatOnLeft) } })
+                }
+                val bar = ChatBar(openMenu, reconnect, items)
+                UnfoldedLayout(
+                    layout = layout,
+                    fold = shape.fold,
+                    cutouts = activity.cutouts.value.map { IntRect(it.left, it.top, it.right, it.bottom) },
+                    immersive = fullscreen,
+                    chatOnLeft = settings.chatOnLeft,
+                    chatWidthFraction = settings.unfoldedChatWidthFraction,
+                    onChatWidth = { f -> graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatWidthFraction = f) } },
+                    stream = { stream(it, StreamSlot(fullscreen = fullscreen)) },
+                    details = if (cinema) {
+                        null
+                    } else {
+                        { modifier ->
+                            Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                                // Beside chat the column is as wide as a phone; under the video it's a narrow rail
+                                StreamControlsFor(vm, host, activity, buttonsBelowTitle = layout == ScreenLayout.Stacked)
+                                if (settings.showTopEmbeds) {
+                                    TopEmbedsGrid(embeds = embeds, current = content.embed, onSelect = openEmbed, modifier = Modifier.weight(1f).fillMaxWidth())
+                                }
+                            }
+                        }
+                    },
+                    chat = { chat(it, bar) },
+                    hiddenChat = { chat(Modifier.composedButHidden(), bar) },
+                )
+            } else if (layout == ScreenLayout.Landscape) {
                 LandscapeLayout(
                     vm = vm,
                     host = host,
@@ -412,12 +459,13 @@ private fun MainScreen(
                 )
             } else {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
-                    // The video sits right under the status bar, on black like the player itself
-                    Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars))
+                    // The video sits right under the status bar, on black like the player itself. The
+                    // cover screen's camera is counted too, should it reach below the bar.
+                    Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
                     if (chatOnly) {
                         MiniPlayerBar(vm = vm, webEmbed = webEmbed, onExpand = { chatOnly = false })
                     } else {
-                        stream(Modifier.fillMaxWidth().aspectRatio(16f / 9f), false, false, null)
+                        stream(Modifier.fillMaxWidth().aspectRatio(16f / 9f), StreamSlot())
                         if (!cinema) StreamControlsFor(vm, host, activity)
                     }
                     if (settings.showTopEmbeds) {
@@ -471,7 +519,7 @@ private fun ChatSlot(
 }
 
 @Composable
-private fun StreamControlsFor(vm: BigscreenViewModel, host: HostActions, activity: MainActivity) {
+private fun StreamControlsFor(vm: BigscreenViewModel, host: HostActions, activity: MainActivity, buttonsBelowTitle: Boolean = false) {
     val content by vm.content.collectAsState()
     val playback by vm.playback.collectAsState()
     val graph = (activity.application as TinyscreenApp).graph
@@ -491,8 +539,20 @@ private fun StreamControlsFor(vm: BigscreenViewModel, host: HostActions, activit
         },
         onTogglePlayer = vm::togglePlayerType,
         onReload = vm::reload,
+        buttonsBelowTitle = buttonsBelowTitle,
     )
 }
+
+/** How a layout wants the stream shown. */
+private data class StreamSlot(
+    val inPip: Boolean = false,
+    /** The video has the screen: the player names what's playing and takes brightness and volume swipes. */
+    val fullscreen: Boolean = false,
+    /** The landscape layout, where the player offers to show or hide the chat beside it. */
+    val chatToggle: Boolean = false,
+    /** Opens the app menu from the landscape layout, where hidden chat takes its menu button along. */
+    val onMenu: (() -> Unit)? = null,
+)
 
 /** Player, web embed, offline or blocked view — whatever the stream panel currently shows. */
 @Composable
@@ -500,12 +560,12 @@ private fun StreamArea(
     vm: BigscreenViewModel,
     host: HostActions,
     webEmbed: WebEmbedHolder,
-    inPip: Boolean,
-    isFullscreen: Boolean,
-    /** Opens the app menu from the landscape layout, where hidden chat takes its menu button along. */
-    onMenu: (() -> Unit)?,
+    slot: StreamSlot,
     modifier: Modifier = Modifier,
 ) {
+    val inPip = slot.inPip
+    val isFullscreen = slot.fullscreen
+    val onMenu = slot.onMenu
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
     val settings by graph.settings.settings.collectAsState()
     val content by vm.content.collectAsState()
@@ -514,8 +574,8 @@ private fun StreamArea(
     val vod by vm.latestVod.collectAsState()
     val adBreak by io.github.jordanwoodson.tinyscreen.player.AdBreakMonitor.active.collectAsState()
     // The landscape layout offers a chat toggle on the player
-    val chatVisible = if (isFullscreen) settings.landscapeChatVisible else null
-    val onToggleChat = if (isFullscreen) {
+    val chatVisible = if (slot.chatToggle) settings.landscapeChatVisible else null
+    val onToggleChat = if (slot.chatToggle) {
         { graph.settings.launchUpdate(graph.scope) { it.copy(landscapeChatVisible = !it.landscapeChatVisible) } }
     } else {
         null
@@ -543,8 +603,8 @@ private fun StreamArea(
                     isFullscreen = isFullscreen,
                     inPip = inPip,
                     adBreak = adBreak,
-                    // Android ignores orientation requests in split-screen and on large screens
-                    onToggleFullscreen = if (host.canRotate) { { host.setFullscreen(!isFullscreen) } } else null,
+                    // Android ignores orientation requests in split-screen
+                    onToggleFullscreen = if (host.canFullscreen) { { host.setFullscreen(!isFullscreen) } } else null,
                     onEnterPip = host::enterPip,
                     chatVisible = chatVisible,
                     onToggleChat = onToggleChat,
@@ -576,6 +636,12 @@ private fun StreamArea(
             Column(Modifier.align(if (settings.chatOnLeft) Alignment.CenterStart else Alignment.CenterEnd)) {
                 onMenu?.let { FloatingBarButton(Icons.Filled.Menu, "Menu", onClick = it) }
                 FloatingBarButton(Icons.AutoMirrored.Filled.Chat, "Show chat", onClick = onToggleChat)
+            }
+        }
+        // Unfolded, fullscreen is the player's own button: whatever replaced the player needs the way out
+        if (isFullscreen && !slot.chatToggle && !nativePlayer && !inPip) {
+            Box(Modifier.align(Alignment.TopEnd)) {
+                FloatingBarButton(Icons.Filled.FullscreenExit, "Exit fullscreen") { host.setFullscreen(false) }
             }
         }
     }
@@ -627,7 +693,7 @@ private fun LandscapeLayout(
     onCinema: () -> Unit,
     onMenu: () -> Unit,
     onReconnect: (() -> Unit)?,
-    stream: @Composable (modifier: Modifier, inPip: Boolean, fullscreen: Boolean, onMenu: (() -> Unit)?) -> Unit,
+    stream: @Composable (Modifier, StreamSlot) -> Unit,
     chat: @Composable (Modifier, ChatBar) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -637,19 +703,12 @@ private fun LandscapeLayout(
     val toggleChat = { graph.settings.launchUpdate(graph.scope) { it.copy(landscapeChatVisible = !it.landscapeChatVisible) } }
     var dragFraction by remember { mutableFloatStateOf(settings.chatWidthFraction) }
     var totalWidth by remember { mutableIntStateOf(0) }
-    val dragState = rememberDraggableState { delta ->
-        if (totalWidth > 0) {
-            val signed = if (settings.chatOnLeft) delta else -delta
-            dragFraction = ((totalWidth * dragFraction + signed) / totalWidth).coerceIn(0.15f, 0.7f)
-        }
-    }
     fun saveWidth() {
         val f = dragFraction
         graph.settings.launchUpdate(graph.scope) { it.copy(chatWidthFraction = f) }
     }
     fun resizeBy(delta: Float) {
-        dragFraction = (dragFraction + delta).coerceIn(0.15f, 0.7f)
-        saveWidth()
+        dragFraction = (dragFraction + delta).coerceIn(ChatWidthRange)
     }
     // Stream controls only fit under the video on tall screens
     val tall = LocalConfiguration.current.screenHeightDp > 560
@@ -670,36 +729,21 @@ private fun LandscapeLayout(
         Layout(
             content = {
                 Column(Modifier.layoutId(LandscapePart.Stream)) {
-                    stream(Modifier.weight(1f).fillMaxWidth(), false, true, onMenu)
+                    stream(Modifier.weight(1f).fillMaxWidth(), StreamSlot(fullscreen = true, chatToggle = true, onMenu = onMenu))
                     if (!cinema && tall) {
                         StreamControlsFor(vm, host, activity)
                     }
                 }
                 if (chatVisible) {
-                    Box(
-                        Modifier
-                            .layoutId(LandscapePart.Handle)
-                            // Wide enough to grab between two panels that both take touches
-                            .width(20.dp)
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            .draggable(
-                                dragState,
-                                Orientation.Horizontal,
-                                onDragStopped = { saveWidth() },
-                            )
-                            // TalkBack can't drag: offer the same as actions
-                            .semantics {
-                                contentDescription = "Chat width"
-                                stateDescription = "${(dragFraction * 100).roundToInt()}%"
-                                customActions = listOf(
-                                    CustomAccessibilityAction("Make chat wider") { resizeBy(0.05f); true },
-                                    CustomAccessibilityAction("Make chat narrower") { resizeBy(-0.05f); true },
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.width(4.dp).height(40.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
-                    }
+                    ChatWidthHandle(
+                        fraction = dragFraction,
+                        onDrag = { delta ->
+                            if (totalWidth > 0) resizeBy((if (settings.chatOnLeft) delta else -delta) / totalWidth)
+                        },
+                        onDragStopped = { saveWidth() },
+                        onStep = { resizeBy(it); saveWidth() },
+                        modifier = Modifier.layoutId(LandscapePart.Handle),
+                    )
                     Column(Modifier.layoutId(LandscapePart.Chat).background(MaterialTheme.colorScheme.background).imePadding()) {
                         if (settings.showTopEmbeds) {
                             val embeds by vm.embeds.collectAsState()
