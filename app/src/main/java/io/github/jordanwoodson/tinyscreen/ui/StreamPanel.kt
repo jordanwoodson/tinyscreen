@@ -17,12 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -38,12 +38,15 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,9 +153,9 @@ fun StreamControls(
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 12.dp, top = 8.dp)) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -203,8 +207,15 @@ fun StreamControls(
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(top = 6.dp),
+                modifier = Modifier.weight(1f).padding(vertical = 6.dp),
             )
+            // What you can do with what's playing sits beside its title; everything else is under More
+            if (content is Content.Embedded) {
+                TitleButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed)
+            }
+            if (content is Content.Live && content.allLive.size >= 2) {
+                TitleButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform)
+            }
             var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -250,20 +261,18 @@ fun StreamControls(
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
                         onClick = { menu = false; onOpenUrl(embed?.bigscreenUrl ?: "https://www.destiny.gg/bigscreen") },
                     )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Subscribe") },
+                        leadingIcon = { Icon(Icons.Filled.Star, null) },
+                        onClick = { menu = false; onOpenUrl("https://www.destiny.gg/subscribe") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Donate") },
+                        leadingIcon = { Icon(Icons.Filled.AttachMoney, null) },
+                        onClick = { menu = false; onOpenUrl("https://www.destiny.gg/donate") },
+                    )
                 }
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SmallButton("Subscribe", Icons.Filled.Star) { onOpenUrl("https://www.destiny.gg/subscribe") }
-            SmallButton("Donate", Icons.Filled.AttachMoney) { onOpenUrl("https://www.destiny.gg/donate") }
-            if (content is Content.Embedded) {
-                SmallButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed)
-            }
-            if (content is Content.Live && content.allLive.size >= 2) {
-                SmallButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform)
             }
         }
     }
@@ -285,43 +294,47 @@ fun platformPageUrl(embed: Embed): String? = when (embed.platform) {
     else -> null
 }
 
+/** Compact to look at, with the button's usual 48dp touch target around it. */
 @Composable
-private fun SmallButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun TitleButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        modifier = Modifier.height(34.dp),
+        modifier = Modifier.padding(start = 8.dp),
     ) {
         Icon(icon, null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 13.sp)
+        Text(label, fontSize = 13.sp, maxLines = 1)
     }
 }
 
 /** The "top embeds" strip above chat. */
 @Composable
 fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier
             .fillMaxWidth()
-            .background(Color(0xFF111113))
+            .background(scheme.surfaceContainerLow)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (embeds.isEmpty()) {
-            Text("No Embeds", color = Color(0xFF43484E), fontSize = 13.sp, modifier = Modifier.padding(6.dp))
+            Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp))
         }
         embeds.forEach { e ->
             val selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true
-            val tint = if (selected) Color(0xFFEDEEF0) else Color(0xFF8B9099)
+            val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) Color(0xFF26282C) else Color.Transparent)
-                    .clickable { onSelect(e.embed) }
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    // The chip stays compact; the space around it still counts as its touch target
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(e.embed) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 platformIcon(e.platform)?.let { Icon(painterResource(it), null, tint = tint, modifier = Modifier.size(14.dp)) }
@@ -335,7 +348,7 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
                     modifier = Modifier.widthIn(max = 160.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("${e.count}", color = tint.copy(alpha = 0.6f), fontSize = 11.sp)
+                Text("${e.count}", color = tint.copy(alpha = 0.75f), fontSize = 11.sp)
             }
         }
     }
@@ -396,7 +409,7 @@ fun OfflinePanel(vod: LatestVod?, onOpenVod: (String) -> Unit, modifier: Modifie
 }
 
 @Composable
-fun BlockedPanel(reason: String, modifier: Modifier = Modifier) {
+fun BlockedPanel(reason: String, onClose: (() -> Unit)?, modifier: Modifier = Modifier) {
     Column(
         modifier.background(Color(0xFF500F1C)).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -406,6 +419,10 @@ fun BlockedPanel(reason: String, modifier: Modifier = Modifier) {
         Text("THIS CONTENT IS BLOCKED", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
         if (reason.isNotBlank()) {
             Text(reason, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+        // The way out is here too: sideways on a phone, the Close Embed button under the video isn't shown
+        if (onClose != null) {
+            FilledTonalButton(onClick = onClose, modifier = Modifier.padding(top = 10.dp)) { Text("Back to Destiny's stream") }
         }
     }
 }

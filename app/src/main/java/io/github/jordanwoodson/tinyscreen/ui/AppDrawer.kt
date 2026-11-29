@@ -2,7 +2,6 @@ package io.github.jordanwoodson.tinyscreen.ui
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +67,8 @@ private val externalLinks = listOf(
 fun AppDrawer(
     nick: String?,
     unreadWhispers: Int,
+    /** Bigscreen is showing Destiny's own stream (or his host), not an embed someone opened. */
+    onDestinyStream: Boolean,
     onOpenUrl: (String) -> Unit,
     onBigscreen: () -> Unit,
     onLogin: () -> Unit,
@@ -77,7 +78,7 @@ fun AppDrawer(
     onHistory: () -> Unit,
 ) {
     ModalDrawerSheet(Modifier.width(300.dp)) {
-        LazyColumn(Modifier.fillMaxHeight()) {
+        LazyColumn(Modifier.weight(1f)) {
             item {
                 Row(Modifier.padding(start = 24.dp, top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.LiveTv, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
@@ -116,7 +117,8 @@ fun AppDrawer(
                 NavigationDrawerItem(
                     icon = { Icon(Icons.Filled.LiveTv, null) },
                     label = { Text("Big Screen Live") },
-                    selected = true,
+                    // Selected while it's what you're watching; from an embed, it's the way back
+                    selected = onDestinyStream,
                     onClick = onBigscreen,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -167,26 +169,25 @@ fun AppDrawer(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
-            item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-            item {
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Filled.Settings, null) },
-                    label = { Text("Settings") },
-                    selected = false,
-                    onClick = onSettings,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
+        }
+        // Always in reach, whatever the length of the lists above
+        HorizontalDivider()
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            NavigationDrawerItem(
+                icon = { Icon(Icons.Filled.Settings, null) },
+                label = { Text("Settings") },
+                selected = false,
+                onClick = onSettings,
+                modifier = Modifier.weight(1f),
+            )
             if (nick != null) {
-                item {
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
-                        label = { Text("Log out") },
-                        selected = false,
-                        onClick = onLogout,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 0.dp).padding(bottom = 16.dp),
-                    )
-                }
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
+                    label = { Text("Log out") },
+                    selected = false,
+                    onClick = onLogout,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

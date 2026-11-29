@@ -6,6 +6,31 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,11 +62,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -103,142 +126,198 @@ fun SettingsScreen(
             }
         }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            )
-        },
-    ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            item { Header("Playback") }
-            item {
-                ChoiceRow(
-                    "Preferred platform",
-                    "Which of Destiny's simultaneous streams to open",
-                    PlatformPreference.entries.map { it.label },
-                    settings.preferredPlatform.label,
-                ) { label -> onChange { s -> s.copy(preferredPlatform = PlatformPreference.entries.first { it.label == label }) } }
-            }
-            item {
-                QualityRow(
-                    "Quality on Wi-Fi",
-                    "Unmetered networks${if (!metered) " · in use now" else ""}. Auto adapts to the connection; " +
-                        "a resolution plays the best stream up to it",
-                    settings.qualityWifi,
-                ) { q -> onChange { it.copy(qualityWifi = q) } }
-            }
-            item {
-                QualityRow(
-                    "Quality on mobile data",
-                    "Metered networks, including hotspots${if (metered) " · in use now" else ""}",
-                    settings.qualityMobile,
-                ) { q -> onChange { it.copy(qualityMobile = q) } }
-            }
-            item {
-                Toggle(
-                    "Remember my choice",
-                    "A quality picked in the player becomes the default for the network you're on",
-                    settings.rememberQuality,
-                ) { v -> onChange { it.copy(rememberQuality = v) } }
-            }
-            item { Toggle("Native player", "Play Kick, Twitch, YouTube and Rumble in the built-in player instead of web embeds", settings.nativePlayer) { v -> onChange { it.copy(nativePlayer = v) } } }
-            item { Toggle("Low latency", "Stay close to the live edge", settings.lowLatency) { v -> onChange { it.copy(lowLatency = v) } } }
-            item { Toggle("Background playback", "Keep audio playing when you leave the app", settings.backgroundPlayback) { v -> onChange { it.copy(backgroundPlayback = v) } } }
-            item { Toggle("Picture-in-picture on leave", "Shrink the stream into a floating window when you go home", settings.autoPip) { v -> onChange { it.copy(autoPip = v) } } }
-            item { Toggle("Block ads", "Strip stitched Twitch ads and block ad/tracker hosts in web views", settings.adblock) { v -> onChange { it.copy(adblock = v) } } }
+    // Settings are grouped into pages; searching from the first page looks through all of them
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = page != null) { page = null }
 
-            item {
-                val intent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null))
-                TextButton(onClick = {
+    val entries = buildList {
+        fun entry(page: SettingsPage, words: String, content: @Composable () -> Unit) = add(SettingsEntry(page, words, content))
+        fun toggle(page: SettingsPage, title: String, subtitle: String?, checked: Boolean, change: (Boolean) -> Unit) =
+            entry(page, "$title ${subtitle.orEmpty()}") { Toggle(title, subtitle, checked, change) }
+
+        entry(SettingsPage.Playback, "Preferred platform Kick YouTube Twitch Rumble") {
+            ChoiceRow(
+                "Preferred platform",
+                "Which of Destiny's simultaneous streams to open",
+                PlatformPreference.entries.map { it.label },
+                settings.preferredPlatform.label,
+            ) { label -> onChange { s -> s.copy(preferredPlatform = PlatformPreference.entries.first { it.label == label }) } }
+        }
+        entry(SettingsPage.Playback, "Quality on Wi-Fi resolution auto source audio only") {
+            QualityRow(
+                "Quality on Wi-Fi",
+                "Unmetered networks${if (!metered) " · in use now" else ""}. Auto adapts to the connection; " +
+                    "a resolution plays the best stream up to it",
+                settings.qualityWifi,
+            ) { q -> onChange { it.copy(qualityWifi = q) } }
+        }
+        entry(SettingsPage.Playback, "Quality on mobile data resolution auto source audio only metered hotspot") {
+            QualityRow(
+                "Quality on mobile data",
+                "Metered networks, including hotspots${if (metered) " · in use now" else ""}",
+                settings.qualityMobile,
+            ) { q -> onChange { it.copy(qualityMobile = q) } }
+        }
+        toggle(
+            SettingsPage.Playback,
+            "Remember the quality I pick",
+            "A quality picked in the player becomes the default for the network you're on",
+            settings.rememberQuality,
+        ) { v -> onChange { it.copy(rememberQuality = v) } }
+        toggle(SettingsPage.Playback, "Native player", "Play Kick, Twitch, YouTube and Rumble in the built-in player instead of web embeds", settings.nativePlayer) { v -> onChange { it.copy(nativePlayer = v) } }
+        toggle(SettingsPage.Playback, "Low latency", "Stay close to the live edge", settings.lowLatency) { v -> onChange { it.copy(lowLatency = v) } }
+        toggle(SettingsPage.Playback, "Background playback", "Keep audio playing when you leave the app", settings.backgroundPlayback) { v -> onChange { it.copy(backgroundPlayback = v) } }
+        toggle(SettingsPage.Playback, "Picture-in-picture on leave", "Shrink the stream into a floating window when you go home", settings.autoPip) { v -> onChange { it.copy(autoPip = v) } }
+        toggle(SettingsPage.Playback, "Block ads", "Strip stitched Twitch ads and block ad/tracker hosts in web views", settings.adblock) { v -> onChange { it.copy(adblock = v) } }
+        entry(SettingsPage.Playback, "Open supported links destiny.gg bigscreen default app") {
+            val intent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            ListItem(
+                headlineContent = { Text("Open supported links") },
+                supportingContent = { Text("Choose in Android's settings whether destiny.gg/bigscreen links open in Tinyscreen") },
+                trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                modifier = Modifier.clickable(role = Role.Button) {
                     try { context.startActivity(intent) } catch (_: ActivityNotFoundException) {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.data))
                     }
-                }) { Text("Open supported links") }
-            }
+                },
+            )
+        }
 
-            item { Header("Layout") }
-            item { Toggle("Chat on the left", "Landscape layout, like the Swap button", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } } }
-            item { Toggle("Show chat in landscape", null, settings.landscapeChatVisible) { v -> onChange { it.copy(landscapeChatVisible = v) } } }
-            item { Toggle("Show top embeds", "The list of streams chat is watching", settings.showTopEmbeds) { v -> onChange { it.copy(showTopEmbeds = v) } } }
+        toggle(SettingsPage.Chat, "Use web chat", "Load destiny.gg's own chat page instead of the native chat", settings.webChat) { v -> onChange { it.copy(webChat = v) } }
+        toggle(SettingsPage.Chat, "Platform chat tabs", "Swipe or tap between destiny.gg chat and Destiny's chat on Kick, YouTube and other platforms", settings.platformChatTabs) { v ->
+            onChange { it.copy(platformChatTabs = v) }
+        }
+        if (settings.platformChatTabs) {
+            entry(SettingsPage.Chat, "Chat tabs for Kick YouTube Twitch Rumble Facebook") {
+                PlatformChatChoices(settings.hiddenChatPlatforms) { hidden -> onChange { it.copy(hiddenChatPlatforms = hidden) } }
+            }
+            toggle(SettingsPage.Chat, "Chat of other streams", "A tab for the chat of whoever bigscreen is showing", settings.otherStreamChatTab) { v -> onChange { it.copy(otherStreamChatTab = v) } }
+        }
+        entry(SettingsPage.Chat, "Chat text size font") {
+            // Saved when you let go, not on every frame of the drag
+            var fontScale by remember(settings.chatFontScale) { mutableFloatStateOf(settings.chatFontScale) }
+            ListItem(
+                headlineContent = { Text("Chat text size") },
+                supportingContent = {
+                    Slider(
+                        value = fontScale,
+                        onValueChange = { fontScale = it },
+                        onValueChangeFinished = { onChange { it.copy(chatFontScale = fontScale) } },
+                        valueRange = 0.75f..1.6f,
+                        steps = 16,
+                        modifier = Modifier.semantics { contentDescription = "Chat text size" },
+                    )
+                },
+                trailingContent = { Text("${(fontScale * 100).toInt()}%") },
+            )
+        }
+        toggle(SettingsPage.Chat, "Timestamps", null, settings.showTimestamps) { v -> onChange { it.copy(showTimestamps = v) } }
+        toggle(SettingsPage.Chat, "Hide flairs", null, settings.hideFlairs) { v -> onChange { it.copy(hideFlairs = v) } }
+        toggle(SettingsPage.Chat, "Animated emotes", null, settings.animateEmotes) { v -> onChange { it.copy(animateEmotes = v) } }
+        toggle(SettingsPage.Chat, "Greentext", "Colour messages starting with >", settings.greentext) { v -> onChange { it.copy(greentext = v) } }
+        toggle(SettingsPage.Chat, "Format embed links", "Turn #kick/… style links into buttons", settings.formatEmbedLinks) { v -> onChange { it.copy(formatEmbedLinks = v) } }
+        toggle(SettingsPage.Chat, "Show combos", "C-C-C-COMBO counters for repeated emotes", settings.showCombos) { v -> onChange { it.copy(showCombos = v) } }
+        toggle(SettingsPage.Chat, "Join/leave notices", null, settings.showJoinLeave) { v -> onChange { it.copy(showJoinLeave = v) } }
+        toggle(SettingsPage.Chat, "Whispers in chat", "Show incoming whispers inline in the chat", settings.whispersInChat) { v -> onChange { it.copy(whispersInChat = v) } }
+        entry(SettingsPage.Chat, "Chat history messages kept lines") {
+            ChoiceRow(
+                "Chat history",
+                "Messages kept while you're at the bottom of chat. Scrolled up, chat pauses and keeps up to " +
+                    "${java.text.NumberFormat.getIntegerInstance().format(AppSettings.CHAT_LINES_UNPINNED)} so nothing moves while you read",
+                AppSettings.chatLineChoices.map { it.toString() },
+                settings.chatLines.toString(),
+            ) { v -> onChange { it.copy(chatLines = v.toInt()) } }
+        }
 
-            item { Header("Chat") }
-            item { Toggle("Use web chat", "Load destiny.gg's own chat page instead of the native chat", settings.webChat) { v -> onChange { it.copy(webChat = v) } } }
-            item {
-                Toggle("Platform chat tabs", "Swipe or tap between destiny.gg chat and Destiny's chat on Kick, YouTube and other platforms", settings.platformChatTabs) { v ->
-                    onChange { it.copy(platformChatTabs = v) }
-                }
+        toggle(SettingsPage.Filters, "Highlight mentions", "Messages that mention you or your highlight words", settings.highlightMentions) { v -> onChange { it.copy(highlightMentions = v) } }
+        entry(SettingsPage.Filters, "Highlight words") { WordsRow("Highlight words", settings.highlightWords.sorted()) { editing = "highlight" } }
+        entry(SettingsPage.Filters, "Highlighted users") { WordsRow("Highlighted users", settings.highlightNicks.sorted()) { editing = "highlightNicks" } }
+        entry(SettingsPage.Filters, "Tagged users colour color tag") {
+            WordsRow("Tagged users", settings.taggedUsers.sorted().map { it.substringBefore('=') + " (" + it.substringAfter('=', "") + ")" }) { editing = "tags" }
+        }
+        entry(SettingsPage.Filters, "Ignored users") { WordsRow("Ignored users", settings.ignoredUsers.sorted()) { editing = "ignore" } }
+        toggle(SettingsPage.Filters, "Hide mentions of ignored users", null, settings.hideIgnoredMentions) { v -> onChange { it.copy(hideIgnoredMentions = v) } }
+        toggle(SettingsPage.Filters, "Hide NSFW/NSFL links", null, settings.hideNsfw) { v -> onChange { it.copy(hideNsfw = v) } }
+        toggle(SettingsPage.Filters, "Show removed messages", "Keep messages from muted/banned users, struck through", settings.showRemoved) { v -> onChange { it.copy(showRemoved = v) } }
+
+        toggle(SettingsPage.Notifications, "Whisper notifications", "Notify when someone whispers you while the app is in the background", settings.notifyWhispers) { v ->
+            if (v) enableNotification { it.copy(notifyWhispers = true) } else onChange { it.copy(notifyWhispers = false) }
+        }
+        toggle(SettingsPage.Notifications, "Highlight notifications", "Notify when you're mentioned while the app is in the background", settings.notifyHighlights) { v ->
+            if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
+        }
+
+        toggle(SettingsPage.Look, "Chat on the left", "Landscape layout, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
+        toggle(SettingsPage.Look, "Show chat in landscape", null, settings.landscapeChatVisible) { v -> onChange { it.copy(landscapeChatVisible = v) } }
+        toggle(SettingsPage.Look, "Show top embeds", "The list of streams chat is watching", settings.showTopEmbeds) { v -> onChange { it.copy(showTopEmbeds = v) } }
+        toggle(SettingsPage.Look, "Material You colours", "Use your wallpaper colours", settings.dynamicColor) { v -> onChange { it.copy(dynamicColor = v) } }
+        toggle(SettingsPage.Look, "Pure black", "For OLED screens", settings.pureBlack) { v -> onChange { it.copy(pureBlack = v) } }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(page?.title ?: "Settings") },
+                navigationIcon = {
+                    IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                },
+            )
+        },
+    ) { padding ->
+        val current = page
+        val search = query.trim()
+        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (current != null) {
+                val shown = entries.filter { it.page == current }
+                items(shown.size) { shown[it].content() }
+                return@LazyColumn
             }
-            if (settings.platformChatTabs) {
-                item { PlatformChatChoices(settings.hiddenChatPlatforms) { hidden -> onChange { it.copy(hiddenChatPlatforms = hidden) } } }
-                item { Toggle("Chat of other streams", "A tab for the chat of whoever bigscreen is showing", settings.otherStreamChatTab) { v -> onChange { it.copy(otherStreamChatTab = v) } } }
-            }
-            item { Toggle("Timestamps", null, settings.showTimestamps) { v -> onChange { it.copy(showTimestamps = v) } } }
-            item { Toggle("Hide flairs", null, settings.hideFlairs) { v -> onChange { it.copy(hideFlairs = v) } } }
-            item { Toggle("Animated emotes", null, settings.animateEmotes) { v -> onChange { it.copy(animateEmotes = v) } } }
-            item { Toggle("Highlight mentions", "Messages that mention you or your highlight words", settings.highlightMentions) { v -> onChange { it.copy(highlightMentions = v) } } }
-            item { Toggle("Greentext", "Colour messages starting with >", settings.greentext) { v -> onChange { it.copy(greentext = v) } } }
-            item { Toggle("Format embed links", "Turn #kick/… style links into buttons", settings.formatEmbedLinks) { v -> onChange { it.copy(formatEmbedLinks = v) } } }
-            item { Toggle("Show combos", "C-C-C-COMBO counters for repeated emotes", settings.showCombos) { v -> onChange { it.copy(showCombos = v) } } }
-            item { Toggle("Hide NSFW/NSFL links", null, settings.hideNsfw) { v -> onChange { it.copy(hideNsfw = v) } } }
-            item { Toggle("Show removed messages", "Keep messages from muted/banned users, struck through", settings.showRemoved) { v -> onChange { it.copy(showRemoved = v) } } }
-            item { Toggle("Join/leave notices", null, settings.showJoinLeave) { v -> onChange { it.copy(showJoinLeave = v) } } }
-            item { Toggle("Whispers in chat", "Show incoming whispers inline in the chat", settings.whispersInChat) { v -> onChange { it.copy(whispersInChat = v) } } }
             item {
-                Toggle("Whisper notifications", "Notify when someone whispers you while the app is in the background", settings.notifyWhispers) { v ->
-                    if (v) enableNotification { it.copy(notifyWhispers = true) } else onChange { it.copy(notifyWhispers = false) }
-                }
-            }
-            item {
-                Toggle("Highlight notifications", "Notify when you're mentioned while the app is in the background", settings.notifyHighlights) { v ->
-                    if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
-                }
-            }
-            item { Toggle("Hide mentions of ignored users", null, settings.hideIgnoredMentions) { v -> onChange { it.copy(hideIgnoredMentions = v) } } }
-            item {
-                // Saved when you let go, not on every frame of the drag
-                var fontScale by remember(settings.chatFontScale) { mutableFloatStateOf(settings.chatFontScale) }
-                ListItem(
-                    headlineContent = { Text("Chat text size") },
-                    supportingContent = {
-                        Slider(
-                            value = fontScale,
-                            onValueChange = { fontScale = it },
-                            onValueChangeFinished = { onChange { it.copy(chatFontScale = fontScale) } },
-                            valueRange = 0.75f..1.6f,
-                            steps = 16,
-                            modifier = Modifier.semantics { contentDescription = "Chat text size" },
-                        )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear search") } }
+                    } else {
+                        null
                     },
-                    trailingContent = { Text("${(fontScale * 100).toInt()}%") },
+                    placeholder = { Text("Search settings") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-            item {
-                ChoiceRow(
-                    "Chat history",
-                    "Messages kept while you're at the bottom of chat. Scrolled up, chat pauses and keeps up to " +
-                        "${java.text.NumberFormat.getIntegerInstance().format(AppSettings.CHAT_LINES_UNPINNED)} so nothing moves while you read",
-                    AppSettings.chatLineChoices.map { it.toString() },
-                    settings.chatLines.toString(),
-                ) { v -> onChange { it.copy(chatLines = v.toInt()) } }
-            }
-            item { WordsRow("Highlight words", settings.highlightWords) { editing = "highlight" } }
-            item { WordsRow("Ignored users", settings.ignoredUsers) { editing = "ignore" } }
-            item { WordsRow("Highlighted users", settings.highlightNicks) { editing = "highlightNicks" } }
-
-            item { Header("Appearance") }
-            item { Toggle("Material You colours", "Use your wallpaper colours", settings.dynamicColor) { v -> onChange { it.copy(dynamicColor = v) } } }
-            item { Toggle("Pure black", "For OLED screens", settings.pureBlack) { v -> onChange { it.copy(pureBlack = v) } } }
-
-            item {
-                Text(
-                    "Tinyscreen ${BuildConfig.VERSION_NAME} — an unofficial destiny.gg bigscreen client",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
+            if (search.isEmpty()) {
+                items(SettingsPage.entries.size) { index ->
+                    val p = SettingsPage.entries[index]
+                    ListItem(
+                        leadingContent = { Icon(p.icon, null) },
+                        headlineContent = { Text(p.title) },
+                        supportingContent = { Text(p.summary) },
+                        modifier = Modifier.clickable(role = Role.Button) { page = p },
+                    )
+                }
+                item {
+                    Text(
+                        "Tinyscreen ${BuildConfig.VERSION_NAME} — an unofficial destiny.gg bigscreen client",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            } else {
+                val hits = entries.filter { it.words.contains(search, ignoreCase = true) }
+                if (hits.isEmpty()) {
+                    item { Text("No settings match \"$search\".", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+                }
+                SettingsPage.entries.forEach { p ->
+                    val inPage = hits.filter { it.page == p }
+                    if (inPage.isNotEmpty()) {
+                        item { Header(p.title) }
+                        items(inPage.size) { inPage[it].content() }
+                    }
+                }
             }
         }
     }
@@ -279,8 +358,23 @@ fun SettingsScreen(
         "highlightNicks" -> WordListDialog("Highlighted users", settings.highlightNicks, onDismiss = { editing = null }) { words ->
             onChange { it.copy(highlightNicks = words) }
         }
+        "tags" -> TaggedUsersDialog(settings.taggedUsers, onDismiss = { editing = null }) { tags ->
+            onChange { it.copy(taggedUsers = tags) }
+        }
     }
 }
+
+/** The pages Settings is split into, in the order the first page lists them. */
+private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
+    Playback("Playback", "Quality, preferred platform, background play, ads, links", Icons.Filled.PlayCircle),
+    Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
+    Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),
+    Notifications("Notifications", "Whispers and mentions while the app is in the background", Icons.Filled.Notifications),
+    Look("Layout and appearance", "Landscape chat, top embeds, colours", Icons.Filled.Palette),
+}
+
+/** One setting: the page it lives on, the [words] search looks through, and its row. */
+private class SettingsEntry(val page: SettingsPage, val words: String, val content: @Composable () -> Unit)
 
 private enum class NotificationHelp { Rationale, Blocked }
 
@@ -315,7 +409,17 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                 Text(subtitle)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                     options.forEach { option ->
-                        FilterChip(selected = option == selected, onClick = { onSelect(option) }, label = { Text(option) })
+                        FilterChip(
+                            selected = option == selected,
+                            onClick = { onSelect(option) },
+                            label = { Text(option) },
+                            // Not by fill alone: the tick says which one is chosen
+                            leadingIcon = if (option == selected) {
+                                { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
             }
@@ -334,10 +438,10 @@ private fun QualityRow(title: String, subtitle: String, value: String, onSelect:
 }
 
 @Composable
-private fun WordsRow(title: String, words: Set<String>, onEdit: () -> Unit) {
+private fun WordsRow(title: String, words: List<String>, onEdit: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(if (words.isEmpty()) "None" else words.sorted().joinToString(", ")) },
+        supportingContent = { Text(if (words.isEmpty()) "None" else words.joinToString(", ")) },
         modifier = Modifier.clickable(onClickLabel = "Edit", role = Role.Button, onClick = onEdit),
     )
 }
@@ -377,6 +481,78 @@ fun WordListDialog(title: String, initial: Set<String>, onDismiss: () -> Unit, o
                             selected = false,
                             onClick = { words = words - w },
                             label = { Text(w) },
+                            trailingIcon = { Icon(Icons.Filled.Close, "Remove") },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(withInput()); onDismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Tags are "nick=colour", as `/tag nick colour` in chat saves them: a coloured bar beside that user's messages. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TaggedUsersDialog(initial: Set<String>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
+    var tags by remember { mutableStateOf(initial) }
+    var nick by remember { mutableStateOf("") }
+    var colour by remember { mutableStateOf(ChatRepository.TAG_COLORS.keys.first()) }
+    val withInput = {
+        val name = nick.trim().lowercase()
+        if (name.isEmpty()) tags else tags.filterNot { it.substringBefore('=') == name }.toSet() + "$name=$colour"
+    }
+    val add = {
+        tags = withInput()
+        nick = ""
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tagged users") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("A coloured bar marks each tagged user's messages in chat.", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = nick,
+                        onValueChange = { nick = it.trim() },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { add() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = add, enabled = nick.isNotBlank()) { Text("Add") }
+                }
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 4.dp)) {
+                    ChatRepository.TAG_COLORS.forEach { (name, argb) ->
+                        val chosen = name == colour
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .selectable(selected = chosen, role = Role.RadioButton) { colour = name }
+                                .semantics { contentDescription = name },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .background(Color(argb), CircleShape)
+                                    .then(if (chosen) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
+                            )
+                        }
+                    }
+                }
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    tags.sorted().forEach { tag ->
+                        val argb = ChatRepository.TAG_COLORS[tag.substringAfter('=', "")]
+                        InputChip(
+                            selected = false,
+                            onClick = { tags = tags - tag },
+                            label = { Text(tag.substringBefore('=')) },
+                            leadingIcon = argb?.let { { Box(Modifier.size(12.dp).background(Color(it), CircleShape)) } },
                             trailingIcon = { Icon(Icons.Filled.Close, "Remove") },
                         )
                     }

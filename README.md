@@ -14,16 +14,18 @@ Unofficial — not affiliated with destiny.gg.
 - Native playback (no web embeds) for **Kick** (live + VODs), **Twitch** (live, VODs, clips), **YouTube**
   (live + videos) and **Rumble**. Facebook, Vimeo, AngelThump and anything the native player can't open
   fall back to the site's own embed in an ad-blocked WebView, automatically.
-- Badges, title and buttons like the site: Live/Embed/Host, viewers, ticking uptime, platforms,
-  Subscribe, Donate, Close Embed, Change Platform. Banned embeds show the "content is blocked" screen.
+- Badges and title like the site: Live/Embed/Host, viewers, ticking uptime, platforms. Close Embed and
+  Change Platform sit beside the title; Subscribe, Donate, sharing and the player choice are under **More**.
+  Banned embeds show the "content is blocked" screen, with a way back to Destiny's stream.
 - Top embeds strip (what chat is watching), refreshed live from `wss://live.destiny.gg`.
 - Open anything from chat links, `/embed`, deep links (`destiny.gg/bigscreen#…`) or by sharing a
   Kick/Twitch/YouTube/Rumble link to Tinyscreen. Auto tries another available live platform when a source fails.
   Kick clips open on Kick.
 
 **Player**
-- Material 3 controls: play/pause, ±10 s and double-tap seek, DVR/VOD seek bar, LIVE / go-to-live chip,
-  quality picker, playback speed, audio-only mode, sleep timer, mute, fit/zoom (pinch too), stats.
+- Material 3 controls: play/pause, ±10 s and double-tap seek (keep tapping to go further), DVR/VOD seek
+  bar, LIVE / go-to-live chip, quality picker, playback speed, audio-only mode, sleep timer, mute,
+  fit/zoom (pinch too), stats.
 - **More → Share this moment** sends a bigscreen link starting at the current VOD position.
   **Menu → Continue watching** reopens the last 12 unfinished videos at their saved positions.
   The history stays on this device and can be cleared from that menu.
@@ -42,10 +44,12 @@ Unofficial — not affiliated with destiny.gg.
 - Emotes (including animated sprite-strip emotes), flairs, rainbow/flair name colours, greentext, `/me`,
   combos (C-C-C-COMBO), NSFW/NSFL/spoiler links, embed buttons, mentions and highlights, tags,
   ignore/harsh ignore, censored messages, pinned message, polls, sub/gift/donation events, broadcasts.
-- Autocomplete for emotes, users and commands; emote picker; user list; user info sheet with
-  stalk/mentions/RustleSearch logs and mod actions; all of the site's slash commands.
+- Autocomplete for emotes, users and commands; emote picker with your recently used emotes; user list;
+  user info sheet with stalk/mentions/RustleSearch logs and mod actions; all of the site's slash commands.
+- The pinned message is a one-line strip above chat that opens to the whole message. The filter button
+  under the input narrows chat to people watching the same stream.
 - Whispers inbox and conversations, optional notifications for whispers and highlights.
-- Prefer the site's chat? Turn on **Settings → Use web chat**.
+- Prefer the site's chat? Turn on **Settings → Chat → Use web chat**.
 
 **Platform chats**
 - Swipe or tap between destiny.gg chat and Destiny's chat on each platform he streams to: Kick (always),
@@ -56,9 +60,14 @@ Unofficial — not affiliated with destiny.gg.
   Google may refuse sign-in inside the app; the YouTube tab offers the YouTube app instead.
 
 **Layout**
-- Portrait: stream, info, top embeds and chat stacked like the site on mobile.
-- Landscape: chat beside the stream with a drag handle, Swap and Close; Cinema Mode; Popout (chat-only
-  with a mini player).
+- Portrait: stream, info, top embeds and chat stacked like the site on mobile. The strip above chat has
+  the app menu, the chat tabs and a **⋮** menu: Reconnect chat, Cinema Mode (hides the stream info) and
+  Chat only (chat with a mini player).
+- Landscape: chat beside the stream with a drag handle; the same **⋮** menu has Swap sides and Hide chat.
+  With chat hidden, the player's controls bring back the menu and chat.
+
+**Settings** are grouped into Playback, Chat, Highlights and filters, Notifications, and Layout and
+appearance, with a search across all of them. Tagged users can be edited there as well as with `/tag`.
 
 Sign in from the menu with any of destiny.gg's login options (Google may refuse embedded browsers;
 Kick, Twitch, X, Reddit and Discord work).
@@ -78,7 +87,7 @@ App changes pushed to `main` build a signed APK and publish it as a GitHub relea
 
 From a video, choose **Share → Tinyscreen** to play it. This also works when a browser or platform app
 already handles the link. For supported bigscreen links on Android 12 and later, open **Tinyscreen →
-Settings → Open supported links**. On Android 16, choose **In the app → Add link** and select the
+Settings → Playback → Open supported links**. On Android 16, choose **In the app → Add link** and select the
 destiny.gg addresses. Other Android versions may label the switch **Open supported links**.
 
 ## Building

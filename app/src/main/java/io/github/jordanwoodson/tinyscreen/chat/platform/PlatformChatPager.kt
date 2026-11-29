@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,13 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +90,19 @@ import io.github.jordanwoodson.tinyscreen.ui.platformIcon
 import kotlinx.coroutines.launch
 
 /**
+ * What the strip above chat offers besides the tabs: the app menu, and the layout's own actions
+ * (Cinema Mode, chat only, swap sides, hide chat), which go in its overflow menu after the tab's.
+ */
+class ChatBar(
+    val onMenu: () -> Unit,
+    /** Reconnects destiny.gg chat; null when there's nothing to reconnect (web chat). */
+    val onReconnect: (() -> Unit)?,
+    val items: List<ChatBarItem> = emptyList(),
+)
+
+class ChatBarItem(val label: String, val icon: ImageVector, val checked: Boolean = false, val onClick: () -> Unit)
+
+/**
  * destiny.gg chat ([dggChat]) plus a tab for each platform chat that makes sense right now: swipe or
  * tap between them. Every page stays composed, so destiny.gg chat isn't torn down while another tab
  * is shown; platform WebViews live in [PlatformWebViews] and survive rotation and hidden chat.
@@ -94,6 +111,7 @@ import kotlinx.coroutines.launch
 fun PlatformChatPager(
     vm: BigscreenViewModel,
     settings: AppSettings,
+    bar: ChatBar,
     onOpenEmbed: (Embed) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -102,7 +120,10 @@ fun PlatformChatPager(
     val model: PlatformChatViewModel = viewModel()
     if (!settings.platformChatTabs) {
         LaunchedEffect(Unit) { model.lookUp(emptySet()); model.webViews.retain(emptySet()) }
-        dggChat(modifier)
+        Column(modifier) {
+            ChatTabStrip(tabs = listOf(ChatTab.Dgg), selected = 0, onSelect = {}, bar = bar, tabMenu = null)
+            dggChat(Modifier.weight(1f).fillMaxWidth())
+        }
         return
     }
     SideEffect { model.webViews.adblock = settings.adblock }
@@ -150,16 +171,15 @@ fun PlatformChatPager(
     var onScreen by remember { mutableStateOf(true) }
 
     Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
-        if (tabs.size > 1) {
-            ChatTabStrip(
-                tabs = tabs,
-                selected = selected,
-                onSelect = { scope.launch { pager.animateScrollToPage(it) } },
-                menu = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
-                    { TabMenu(tab, model, onOpenUrl) }
-                },
-            )
-        }
+        ChatTabStrip(
+            tabs = tabs,
+            selected = selected,
+            onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+            bar = bar,
+            tabMenu = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
+                { dismiss -> PlatformTabMenu(tab, model, onOpenUrl, dismiss) }
+            },
+        )
         ChatPages(pager, tabs, model, dggChat, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
     }
 
@@ -234,36 +254,72 @@ private fun PlatformChatPage(tab: ChatTab.Platform, model: PlatformChatViewModel
 private fun YouTubeAppHint(tab: ChatTab.Platform, onOpenUrl: (String) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Row(
-        Modifier.fillMaxWidth().background(Color(0xFF1C1D20)).padding(start = 12.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "Google may not let you sign in here. To chat, open the stream in the YouTube app.",
             fontSize = 12.sp,
-            color = Color(0xFFB0B4BA),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f).padding(vertical = 6.dp),
         )
         TextButton(onClick = { openInApp(context, tab.watchUrl, onOpenUrl) }) { Text("Open app") }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Filled.Close, "Dismiss", modifier = Modifier.size(16.dp), tint = Color(0xFFB0B4BA))
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Filled.Close, "Dismiss", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
+/**
+ * The one strip above chat: the app menu, the chat tabs, and an overflow menu holding the selected
+ * tab's actions followed by the layout's ([ChatBar.items]).
+ */
 @Composable
-private fun ChatTabStrip(tabs: List<ChatTab>, selected: Int, onSelect: (Int) -> Unit, menu: (@Composable () -> Unit)?) {
+private fun ChatTabStrip(
+    tabs: List<ChatTab>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    bar: ChatBar,
+    tabMenu: (@Composable (dismiss: () -> Unit) -> Unit)?,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().height(34.dp).background(Color(0xFF111113)),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(MaterialTheme.colorScheme.surfaceContainerLow),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        IconButton(onClick = bar.onMenu) { Icon(Icons.Filled.Menu, "Menu", tint = muted) }
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { i, tab -> TabChip(tab, selected = i == selected, onClick = { onSelect(i) }) }
         }
-        menu?.invoke()
+        var open by remember { mutableStateOf(false) }
+        val dismiss = { open = false }
+        val reconnect = bar.onReconnect.takeIf { tabs.getOrNull(selected) is ChatTab.Dgg }
+        if (tabMenu != null || reconnect != null || bar.items.isNotEmpty()) {
+            Box {
+                IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Chat options", tint = muted) }
+                DropdownMenu(expanded = open, onDismissRequest = dismiss) {
+                    tabMenu?.invoke(dismiss)
+                    reconnect?.let { MenuItem("Reconnect chat", Icons.Filled.Refresh) { dismiss(); it() } }
+                    if ((tabMenu != null || reconnect != null) && bar.items.isNotEmpty()) HorizontalDivider()
+                    bar.items.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(item.label) },
+                            leadingIcon = { Icon(item.icon, null) },
+                            trailingIcon = if (item.checked) {
+                                { Icon(Icons.Filled.Check, "On") }
+                            } else {
+                                null
+                            },
+                            onClick = { dismiss(); item.onClick() },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -271,14 +327,16 @@ private fun ChatTabStrip(tabs: List<ChatTab>, selected: Int, onSelect: (Int) -> 
 private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
     val bring = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected) bring.bringIntoView() }
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFB0B4BA)
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
             .bringIntoViewRequester(bring)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color(0xFF1C1D20))
+            // The chip stays compact; the space around it still counts as its touch target
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (tab) {
@@ -300,24 +358,17 @@ private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** A platform tab's own actions, at the top of the strip's overflow menu. */
 @Composable
-private fun TabMenu(tab: ChatTab.Platform, model: PlatformChatViewModel, onOpenUrl: (String) -> Unit) {
+private fun PlatformTabMenu(tab: ChatTab.Platform, model: PlatformChatViewModel, onOpenUrl: (String) -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
     val name = Embed.platformName(tab.platform)
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Filled.MoreVert, "$name chat options", modifier = Modifier.size(18.dp), tint = Color(0xFFB0B4BA))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            MenuItem("Reload", Icons.Filled.Refresh) { open = false; model.webViews.reload(tab.key) }
-            if (ChatUrls.signIn(tab.platform) != null) {
-                MenuItem("Sign in to $name", Icons.AutoMirrored.Filled.Login) { open = false; model.startSignIn(tab) }
-            }
-            MenuItem("Open in $name app", Icons.AutoMirrored.Filled.OpenInNew) { open = false; openInApp(context, tab.watchUrl, onOpenUrl) }
-            MenuItem("Open chat in browser", Icons.Filled.Language) { open = false; onOpenUrl(tab.chatUrl) }
-        }
+    MenuItem("Reload $name chat", Icons.Filled.Refresh) { dismiss(); model.webViews.reload(tab.key) }
+    if (ChatUrls.signIn(tab.platform) != null) {
+        MenuItem("Sign in to $name", Icons.AutoMirrored.Filled.Login) { dismiss(); model.startSignIn(tab) }
     }
+    MenuItem("Open in $name app", Icons.AutoMirrored.Filled.OpenInNew) { dismiss(); openInApp(context, tab.watchUrl, onOpenUrl) }
+    MenuItem("Open chat in browser", Icons.Filled.Language) { dismiss(); onOpenUrl(tab.chatUrl) }
 }
 
 @Composable

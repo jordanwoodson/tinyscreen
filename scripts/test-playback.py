@@ -168,6 +168,8 @@ def main():
     device.tap("Menu")
     device.tap("Continue watching")
     device.tap("Clear history")
+    # Clearing asks first
+    device.tap("Clear")
     assert "Recently watched videos will appear here." in device.labels()
     print(f"Playback advanced to {paused} ms, then remained paused at {position} ms after reload.")
 

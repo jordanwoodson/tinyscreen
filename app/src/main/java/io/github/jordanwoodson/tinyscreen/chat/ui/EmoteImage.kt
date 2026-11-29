@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
 
 /** Draws an emote at its CSS size; sprite sheets are shown through a one-frame window and stepped. */
 @Composable
-fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier = Modifier) {
+fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier = Modifier, onLoaded: (() -> Unit)? = null) {
     val w: Dp = (emote.width * scale).dp
     val h: Dp = (emote.height * scale).dp
     if (!emote.cropped) {
@@ -61,6 +61,7 @@ fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier 
             contentDescription = emote.prefix,
             contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium,
+            onSuccess = onLoaded?.let { loaded -> { loaded() } },
             modifier = modifier.size(w, h),
         )
         return
@@ -70,6 +71,8 @@ fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier 
     var bitmap by remember(emote.url) { mutableStateOf(SpriteSheets.peek(emote.url)) }
     if (bitmap == null) {
         LaunchedEffect(emote.url) { bitmap = SpriteSheets.load(context, emote.url) }
+    } else if (onLoaded != null) {
+        LaunchedEffect(emote.url) { onLoaded() }
     }
     val sprite = emote.sprite
     // Read only while drawing, so stepping a frame redraws the canvas without recomposing

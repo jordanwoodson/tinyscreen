@@ -84,6 +84,7 @@ class SettingsRepositoryTest {
         notifyWhispers = true,
         notifyHighlights = true,
         chatLines = 1000,
+        recentEmotes = listOf("PEPE", "OMEGALUL", "Klappa"),
     )
 
     @Test

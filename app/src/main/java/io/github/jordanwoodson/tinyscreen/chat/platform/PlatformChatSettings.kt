@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -32,8 +34,11 @@ fun PlatformChatChoices(hidden: Set<String>, onChange: (Set<String>) -> Unit) {
                             selected = shown,
                             onClick = { onChange(if (shown) hidden + platform else hidden - platform) },
                             label = { Text(Embed.platformName(platform)) },
-                            leadingIcon = platformIcon(platform)?.let { icon ->
-                                { Icon(painterResource(icon), null, modifier = Modifier.size(16.dp)) }
+                            // A tick while its tab is on, the platform's mark while it's off: not fill alone
+                            leadingIcon = if (shown) {
+                                { Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp)) }
+                            } else {
+                                platformIcon(platform)?.let { icon -> { Icon(painterResource(icon), null, modifier = Modifier.size(16.dp)) } }
                             },
                         )
                     }

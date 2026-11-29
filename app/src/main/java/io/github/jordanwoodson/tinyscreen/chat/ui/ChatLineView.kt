@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -44,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -55,11 +58,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
@@ -74,15 +77,20 @@ import io.github.jordanwoodson.tinyscreen.chat.Segment
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import java.util.Date
 
+/**
+ * destiny.gg chat's own colours for what's written in it. What chat is drawn on (the panel, your own
+ * messages, cards, the input) comes from the theme instead, so Material You and Pure black reach it.
+ */
 object ChatColors {
-    val Background = Color(0xFF080808)
     val Text = Color(0xFFB9B9B9)
     val Bright = Color(0xFFDEDEDE)
     val Username = Color(0xFFDCDCDC)
-    val Time = Color(0xFF5A5A5A)
+    // Lighter than the site's #5a5a5a, which is too faint to read on a phone held at arm's length
+    val Time = Color(0xFF8C8C8C)
     val Link = Color(0xFF02C2FF)
     val Green = Color(0xFF6CA528)
-    val Own = Color(0xFF151515)
+    /** "HITS" on a running combo: the site's red, lifted until it's readable on near-black. */
+    val Hits = Color(0xFFEF5350)
     val Highlight = Color(0xFF06263E)
     val Censored = Color(0xFF4A8ECC)
     val Historical = Color(0xFF999999)
@@ -151,9 +159,12 @@ fun ChatLineView(
     continued: Boolean = false,
     censored: Boolean = false,
     highlighted: Boolean = false,
+    /** Just the message, without who said it: for lists that are all one person's messages. */
+    bare: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     when (line) {
-        is ChatLine.User -> UserLine(line, ctx, actions, continued, censored, highlighted, inlineContent)
+        is ChatLine.User -> UserLine(line, ctx, actions, continued, censored, highlighted, inlineContent, bare, maxLines)
         is ChatLine.Combo -> ComboLine(line, ctx)
         is ChatLine.Info -> InfoLine(line, ctx, actions)
         is ChatLine.Broadcast -> Box(
@@ -196,6 +207,8 @@ private fun UserLine(
     censored: Boolean,
     highlighted: Boolean,
     inline: Map<String, InlineTextContent>,
+    bare: Boolean,
+    maxLines: Int,
 ) {
     val own = ctx.me != null && line.user.key == ctx.me.key
     val currentLine by rememberUpdatedState(line)
@@ -203,17 +216,20 @@ private fun UserLine(
     val tag = ctx.tags[line.user.key]
     val spotlit = line.hash.isNotEmpty() && line.hash in ctx.spotlights
     val dimmed = ctx.focused != null && line.user.key != ctx.focused && ctx.focused !in line.mentions
+    val ownBackground = MaterialTheme.colorScheme.surfaceContainer
     val bg = when {
-        line.whisper -> ChatColors.Own
+        line.whisper -> ownBackground
         highlighted -> ChatColors.Highlight
-        own -> ChatColors.Own
+        own && !bare -> ownBackground
         else -> Color.Transparent
     }
     val text = buildAnnotatedString {
         if (ctx.showTime || line.historical) {
             withStyle(SpanStyle(color = ChatColors.Time, fontSize = ctx.fontSize * 0.8f)) { append(ctx.timeFormat.format(Date(line.timestamp)) + " ") }
         }
-        if (continued && !line.whisper) {
+        if (bare) {
+            // Nothing before the message
+        } else if (continued && !line.whisper) {
             withStyle(SpanStyle(color = Color(0xFF414141))) { append("> ") }
         } else {
             if (!ctx.hideFlairs) {
@@ -256,6 +272,8 @@ private fun UserLine(
         Modifier
             .fillMaxWidth()
             .pointerInput(Unit) { detectTapGestures(onLongPress = { currentActions.onMessageMenu(currentLine) }) }
+            // The same menu for TalkBack and keyboards, which can't make the touch gesture above
+            .semantics { onLongClick(label = "Message options") { currentActions.onMessageMenu(currentLine); true } }
             .background(bg)
             .then(if (spotlit) Modifier.border(1.dp, Color(0xFFFFC531), RoundedCornerShape(4.dp)) else Modifier)
             .then(
@@ -275,6 +293,8 @@ private fun UserLine(
                 lineHeight = ctx.fontSize * 1.43f,
                 color = ChatColors.Text,
             ),
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.alpha(
                 when {
                     dimmed -> 0.3f
@@ -368,7 +388,7 @@ private fun ComboLine(line: ChatLine.Combo, ctx: LineContext) {
         Text(" × ", color = ChatColors.Bright, fontSize = ctx.fontSize)
         Text(
             if (line.completed) "C-C-C-COMBO" else "HITS",
-            color = if (line.completed) ChatColors.Bright else Color(0xFFB91010),
+            color = if (line.completed) ChatColors.Bright else ChatColors.Hits,
             fontSize = ctx.fontSize,
             fontStyle = FontStyle.Italic,
             fontWeight = if (bold || !line.completed) FontWeight.Bold else FontWeight.Normal,
@@ -428,11 +448,11 @@ fun EventCard(event: PaidEvent, ctx: LineContext, onClick: () -> Unit, onUrl: ((
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 3.dp)
             .border(2.dp, color, RoundedCornerShape(10.dp))
-            .background(ChatColors.Background, RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
-            Modifier.fillMaxWidth().background(ChatColors.Own, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)).padding(8.dp),
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)).padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

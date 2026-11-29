@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -26,13 +28,17 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,11 +92,20 @@ fun EmotePickerSheet(
     me: ChatUser?,
     scale: Float,
     animate: Boolean,
+    /** What's in the chat box, shown here because the sheet covers it. */
+    draft: String,
+    /** Prefixes of the emotes picked most recently, newest first. */
+    recent: List<String>,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<Emote?>(null) }
+    // As they were when the sheet opened, so the row doesn't reshuffle under your finger while you pick
+    val recents = remember(emotes) {
+        val byPrefix = emotes.associateBy { it.prefix }
+        recent.mapNotNull { byPrefix[it] }.filter { me?.canUse(it) ?: (it.minimumSubTier == 0 && !it.twitch) }
+    }
     val sections = remember(emotes, query) {
         val filtered = emotes.filter { query.isBlank() || it.prefix.contains(query, ignoreCase = true) }
         val bySection = filtered.groupBy { if (it.twitch) -1 else it.minimumSubTier }
@@ -103,6 +119,18 @@ fun EmotePickerSheet(
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                draft.ifBlank { "Tap an emote to add it to your message" },
+                maxLines = 1,
+                // The end is what you just added
+                overflow = TextOverflow.StartEllipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (draft.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f).semantics { contentDescription = if (draft.isBlank()) "Your message is empty" else "Your message: $draft" },
+            )
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -130,38 +158,58 @@ fun EmotePickerSheet(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            sections.forEach { (_, title, list) ->
-                item(key = "h$title", span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
-                    )
+            if (query.isBlank() && recents.isNotEmpty()) {
+                item(key = "hRecent", span = { GridItemSpan(maxLineSpan) }) { EmoteSectionTitle("Recently used") }
+                items(recents, key = { "r" + it.prefix }) { e ->
+                    EmoteCell(e, allowed = true, scale = scale, onPick = { onPick(e.prefix) }, onDetails = { preview = e })
                 }
+            }
+            sections.forEach { (_, title, list) ->
+                item(key = "h$title", span = { GridItemSpan(maxLineSpan) }) { EmoteSectionTitle(title) }
                 items(list, key = { "e" + it.prefix }) { e ->
                     val allowed = me?.canUse(e) ?: (e.minimumSubTier == 0 && !e.twitch)
-                    Box(
-                        Modifier
-                            .height(48.dp)
-                            .background(Color(0xFF1A1A1A), RoundedCornerShape(6.dp))
-                            .combinedClickable(
-                                onClickLabel = if (allowed) "Insert" else "Show details",
-                                onClick = { if (allowed) onPick(e.prefix) else preview = e },
-                                onLongClickLabel = "Show details",
-                                onLongClick = { preview = e },
-                            )
-                            .padding(4.dp)
-                            .alpha(if (allowed) 1f else 0.35f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // Wide emotes shrink to fit the cell
-                        val fit = minOf(scale, 44f / e.width.coerceAtLeast(1), 40f / e.height.coerceAtLeast(1))
-                        EmoteImage(e, fit, animate = false)
-                        if (!allowed) Icon(Icons.Filled.Lock, "Locked", tint = Color.White, modifier = Modifier.size(12.dp).align(Alignment.BottomEnd))
-                    }
+                    EmoteCell(e, allowed, scale, onPick = { onPick(e.prefix) }, onDetails = { preview = e })
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EmoteSectionTitle(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EmoteCell(e: Emote, allowed: Boolean, scale: Float, onPick: () -> Unit, onDetails: () -> Unit) {
+    var loaded by remember(e.url) { mutableStateOf(false) }
+    Box(
+        Modifier
+            .height(48.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(6.dp))
+            .combinedClickable(
+                onClickLabel = if (allowed) "Insert" else "Show details",
+                onClick = { if (allowed) onPick() else onDetails() },
+                onLongClickLabel = "Show details",
+                onLongClick = onDetails,
+            )
+            .padding(4.dp)
+            .alpha(if (allowed) 1f else 0.35f),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Until the picture arrives the cell says which emote it is, rather than sitting empty
+        if (!loaded) {
+            Text(e.prefix, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // Wide emotes shrink to fit the cell
+        val fit = minOf(scale, 44f / e.width.coerceAtLeast(1), 40f / e.height.coerceAtLeast(1))
+        EmoteImage(e, fit, animate = false, onLoaded = { loaded = true })
+        if (!allowed) Icon(Icons.Filled.Lock, "Locked", tint = Color.White, modifier = Modifier.size(12.dp).align(Alignment.BottomEnd))
     }
 }
 
@@ -185,6 +233,8 @@ private val SECTIONS = listOf(
 fun UserListSheet(
     users: List<ChatUser>,
     flairs: Map<String, Flair>,
+    /** Signed in: whispering needs an account. */
+    canWhisper: Boolean,
     onUser: (String) -> Unit,
     onWhisper: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -224,7 +274,7 @@ fun UserListSheet(
                 }
                 items(list, key = { "u" + it.key }) { u ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { onUser(u.nick) }.padding(start = 16.dp, end = 4.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onUser(u.nick) }.padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -232,7 +282,11 @@ fun UserListSheet(
                             modifier = Modifier.weight(1f),
                             fontSize = 14.sp,
                         )
-                        IconButton(onClick = { onWhisper(u.nick) }) { Icon(Icons.Filled.Mail, "Whisper", tint = Color(0xFF8A8A8A)) }
+                        if (canWhisper) {
+                            IconButton(onClick = { onWhisper(u.nick) }) {
+                                Icon(Icons.Filled.Mail, "Whisper ${u.nick}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
@@ -247,6 +301,10 @@ fun UserInfoSheet(
     chat: ChatRepository,
     settings: AppSettings,
     flairs: Map<String, Flair>,
+    /** How chat draws messages, so the user's recent ones look the same here. */
+    ctx: LineContext,
+    inlineContent: Map<String, androidx.compose.foundation.text.InlineTextContent>,
+    actions: LineActions,
     onDismiss: () -> Unit,
     onFocus: () -> Unit,
     onMention: () -> Unit,
@@ -291,7 +349,7 @@ fun UserInfoSheet(
                     FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         badges.forEach { f ->
                             Row(
-                                Modifier.background(Color(0xFF1E1E1E), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp),
+                                Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 f.imageUrl?.let { AsyncImage(it, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
@@ -316,9 +374,12 @@ fun UserInfoSheet(
                 info?.gender?.takeIf { it.isNotBlank() }?.let { Text("Gender: $it", style = MaterialTheme.typography.bodySmall) }
                 info?.bio?.takeIf { it.isNotBlank() }?.let { Text(it, modifier = Modifier.padding(vertical = 6.dp)) }
 
-                FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = onMention, label = { Text("Mention") })
-                    if (me != null && !user.nick.equals(me.nick, true)) AssistChip(onClick = onWhisper, label = { Text("Whisper") })
+                // Talking to them comes first; looking them up is quieter; ignoring is set apart
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onMention) { Text("Mention") }
+                    if (me != null && !user.nick.equals(me.nick, true)) FilledTonalButton(onClick = onWhisper) { Text("Whisper") }
+                }
+                FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AssistChip(onClick = onFocus, label = { Text("Focus") })
                     AssistChip(onClick = { chat.send("/stalk ${user.nick} 10"); onDismiss() }, label = { Text("Stalk") })
                     AssistChip(onClick = { chat.send("/mentions ${user.nick} 10"); onDismiss() }, label = { Text("Mentions") })
@@ -330,21 +391,28 @@ fun UserInfoSheet(
                         },
                         label = { Text(if (highlighted) "Unhighlight" else "Highlight") },
                     )
-                    if (!user.isBot) {
-                        AssistChip(
-                            onClick = {
-                                graph.settings.launchUpdate(graph.scope) { s ->
-                                    s.copy(ignoredUsers = if (ignored) s.ignoredUsers.filterNot { it.equals(nick, true) }.toSet() else s.ignoredUsers + nick)
-                                }
-                                onDismiss()
-                            },
-                            label = { Text(if (ignored) "Unignore" else "Ignore") },
-                        )
-                    }
                     AssistChip(
                         onClick = { onOpenUrl("https://rustlesearch.dev/?username=${user.nick}&channel=Destinygg") },
                         label = { Text("RustleSearch") },
+                        trailingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(14.dp)) },
                     )
+                }
+                if (!user.isBot) {
+                    val toggleIgnore = {
+                        graph.settings.launchUpdate(graph.scope) { s ->
+                            s.copy(ignoredUsers = if (ignored) s.ignoredUsers.filterNot { it.equals(nick, true) }.toSet() else s.ignoredUsers + nick)
+                        }
+                        onDismiss()
+                    }
+                    if (ignored) {
+                        TextButton(onClick = toggleIgnore) { Text("Stop ignoring ${user.nick}") }
+                    } else {
+                        TextButton(onClick = toggleIgnore, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                            Icon(Icons.Filled.Block, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ignore ${user.nick}")
+                        }
+                    }
                 }
                 if (me?.isModerator == true && !user.nick.equals(me.nick, true)) {
                     Text("Moderation", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
@@ -368,13 +436,21 @@ fun UserInfoSheet(
                 item { Text("No messages found.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
             } else {
                 items(l) { line ->
+                    // Drawn as chat draws it: emotes, links and embeds work here too
+                    val message = remember(line, user) {
+                        val f = chat.formatter.format(line.text, user)
+                        ChatLine.User(0, line.timestamp, user, line.text, f.segments, f.action, f.greentext, f.sus, f.linkTag, f.mentions, "")
+                    }
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Text(
                             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(line.timestamp)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(line.text, style = MaterialTheme.typography.bodyMedium)
+                        // Its own 8dp inset is taken back so the text lines up with the date above
+                        Box(Modifier.offset(x = (-8).dp)) {
+                            ChatLineView(message, ctx.copy(showTime = false, focused = null), actions, inlineContent, bare = true)
+                        }
                     }
                 }
             }

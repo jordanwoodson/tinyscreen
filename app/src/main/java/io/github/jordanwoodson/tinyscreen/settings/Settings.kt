@@ -105,10 +105,17 @@ data class AppSettings(
     val notifyHighlights: Boolean = false,
     /** Lines chat keeps while you're at the bottom; scrolled up it keeps up to [CHAT_LINES_UNPINNED]. */
     val chatLines: Int = 300,
+    /** Emotes last picked from the emote picker, newest first. */
+    val recentEmotes: List<String> = emptyList(),
 ) {
+    /** [recentEmotes] with [prefix] moved to the front. */
+    fun withRecentEmote(prefix: String): AppSettings =
+        copy(recentEmotes = (listOf(prefix) + recentEmotes.filter { it != prefix }).take(RECENT_EMOTES))
+
     companion object {
         val chatLineChoices = listOf(150, 300, 500, 1000)
         const val CHAT_LINES_UNPINNED = 2_000
+        const val RECENT_EMOTES = 16
     }
 }
 
@@ -157,6 +164,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val notifyWhispers = booleanPreferencesKey("notify_whispers")
         val notifyHighlights = booleanPreferencesKey("notify_highlights")
         val chatLines = intPreferencesKey("chat_lines")
+        /** Space-separated, which keeps the order a string set would lose. */
+        val recentEmotes = stringPreferencesKey("recent_emotes")
     }
 
     val settings: StateFlow<AppSettings> = store.data
@@ -209,6 +218,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             notifyWhispers = this[Keys.notifyWhispers] ?: d.notifyWhispers,
             notifyHighlights = this[Keys.notifyHighlights] ?: d.notifyHighlights,
             chatLines = this[Keys.chatLines] ?: d.chatLines,
+            recentEmotes = this[Keys.recentEmotes]?.split(' ')?.filter { it.isNotEmpty() } ?: d.recentEmotes,
         )
     }
 
@@ -268,6 +278,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         this[Keys.notifyWhispers] = s.notifyWhispers
         this[Keys.notifyHighlights] = s.notifyHighlights
         this[Keys.chatLines] = s.chatLines
+        this[Keys.recentEmotes] = s.recentEmotes.joinToString(" ")
     }
 
     fun launchUpdate(scope: CoroutineScope, block: (AppSettings) -> AppSettings) {

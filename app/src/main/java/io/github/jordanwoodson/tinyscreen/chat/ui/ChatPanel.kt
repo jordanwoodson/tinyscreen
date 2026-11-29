@@ -29,21 +29,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -209,9 +214,16 @@ fun NativeChat(
         }
     }
 
-    Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { inViewport = it }.background(ChatColors.Background)) {
+    val scheme = MaterialTheme.colorScheme
+    val pin = pinned
+    Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { inViewport = it }.background(scheme.surfaceContainerLowest)) {
         if (events.isNotEmpty()) EventBar(events, onClick = { expandedEvent = if (expandedEvent?.uuid == it.uuid) null else it })
         poll?.let { PollPanel(it, onVote = chat::vote, onClose = chat::dismissPoll, fontSize = ctx.fontSize) }
+        if (pin != null && pin.uuid !in dismissed) {
+            PinnedStrip(pin.uuid, pin.nick, pin.text, me?.isModerator == true, ctx, inlineContent, actions,
+                onDismiss = { chat.dismissPin(pin.uuid) },
+                onUnpin = { chat.send("/unpin") })
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
@@ -223,15 +235,9 @@ fun NativeChat(
                     ChatLineView(row, ctx, actions, inlineContent)
                 }
             }
-            val pin = pinned
-            if (pin != null && pin.uuid !in dismissed && expandedEvent == null) {
-                PinnedCard(pin.nick, pin.text, me?.isModerator == true, ctx, inlineContent, actions,
-                    onDismiss = { chat.dismissPin(pin.uuid) },
-                    onUnpin = { chat.send("/unpin") },
-                    modifier = Modifier.align(Alignment.TopCenter))
-            } else if (pin != null && pin.uuid in dismissed) {
+            if (pin != null && pin.uuid in dismissed) {
                 IconButton(onClick = { chat.showPin(pin.uuid) }, modifier = Modifier.align(Alignment.TopEnd)) {
-                    Icon(Icons.Filled.PushPin, "Show pinned message", tint = Color(0xFF838383))
+                    Icon(Icons.Filled.PushPin, "Show pinned message", tint = scheme.onSurfaceVariant)
                 }
             }
             expandedEvent?.let { ev ->
@@ -249,16 +255,10 @@ fun NativeChat(
                     }
                 }
             }
-            focused?.let { nick ->
-                Row(
-                    Modifier.align(Alignment.TopStart).padding(6.dp).heightIn(min = 36.dp).background(Color(0xFF222222), RoundedCornerShape(18.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Stop focusing") { focused = null }.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Focusing $nick", color = ChatColors.Bright, fontSize = 12.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Filled.Close, null, tint = ChatColors.Bright, modifier = Modifier.size(14.dp))
-                }
+            // What's narrowing chat right now, each with its own way back to everything
+            Column(Modifier.align(Alignment.TopStart)) {
+                focused?.let { nick -> FilterChipOverlay("Focusing $nick", "Stop focusing") { focused = null } }
+                if (watchingFocus) FilterChipOverlay("Only people watching this stream", "Show everyone") { chat.setWatchingOnly(false) }
             }
             if (!follow && !atBottom) {
                 NewMessagesPill(
@@ -275,9 +275,9 @@ fun NativeChat(
         if (status != ConnectionStatus.Connected) {
             Text(
                 if (status == ConnectionStatus.Connecting) "Connecting…" else "Disconnected — tap to reconnect",
-                color = Color(0xFF838383),
+                color = scheme.onSurfaceVariant,
                 fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().background(Color(0xFF151515))
+                modifier = Modifier.fillMaxWidth().background(scheme.surfaceContainer)
                     .clickable(role = Role.Button, onClickLabel = "Reconnect") { chat.reconnect() }.padding(horizontal = 6.dp, vertical = 10.dp),
             )
         }
@@ -301,24 +301,25 @@ fun NativeChat(
             onLogin = onLogin,
         )
         Row(
-            Modifier.fillMaxWidth().background(ChatColors.Background).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { showEmotes = true }) { Icon(Icons.Filled.EmojiEmotions, "Emotes", tint = Color(0xFF9A9A9A)) }
+            IconButton(onClick = { showEmotes = true }) { Icon(Icons.Filled.EmojiEmotions, "Emotes", tint = scheme.onSurfaceVariant) }
             IconButton(onClick = onWhispers) {
                 BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) {
-                    Icon(Icons.Filled.Mail, "Whispers", tint = Color(0xFF9A9A9A))
+                    Icon(Icons.Filled.Mail, "Whispers", tint = scheme.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { chat.setWatchingOnly(!watchingFocus) }) {
+            // A filter, drawn as one; the chip over chat says what it's doing while it's on
+            IconToggleButton(checked = watchingFocus, onCheckedChange = { chat.setWatchingOnly(it) }) {
                 Icon(
-                    if (watchingFocus) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    Icons.Filled.FilterAlt,
                     "Only show people watching the same stream",
-                    tint = if (watchingFocus) MaterialTheme.colorScheme.primary else Color(0xFF9A9A9A),
+                    tint = if (watchingFocus) scheme.primary else scheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { showUsers = true }) { Icon(Icons.Filled.People, "Users", tint = Color(0xFF9A9A9A)) }
+            IconButton(onClick = { showUsers = true }) { Icon(Icons.Filled.People, "Users", tint = scheme.onSurfaceVariant) }
         }
     }
 
@@ -328,10 +329,13 @@ fun NativeChat(
             me = me,
             scale = 1f,
             animate = settings.animateEmotes,
+            draft = input.text,
+            recent = settings.recentEmotes,
             onPick = { prefix ->
                 val t = input.text
                 val text = (if (t.isEmpty() || t.endsWith(" ")) t else "$t ") + prefix + " "
                 input = TextFieldValue(text, TextRange(text.length))
+                graph.settings.launchUpdate(graph.scope) { it.withRecentEmote(prefix) }
             },
             onDismiss = { showEmotes = false },
         )
@@ -341,6 +345,7 @@ fun NativeChat(
         UserListSheet(
             users = users.values.toList(),
             flairs = flairs,
+            canWhisper = me != null,
             onUser = { userSheet = it; showUsers = false },
             onWhisper = { nick ->
                 val text = "/whisper $nick ${input.text}"
@@ -371,6 +376,9 @@ fun NativeChat(
             chat = chat,
             settings = settings,
             flairs = flairs,
+            ctx = ctx,
+            inlineContent = inlineContent,
+            actions = actions,
             onDismiss = { userSheet = null },
             onFocus = { focused = nick.lowercase(); userSheet = null },
             onMention = {
@@ -405,9 +413,9 @@ private fun NewMessagesPill(unseen: Unseen, onClick: () -> Unit, modifier: Modif
     }
     Row(
         modifier
-            .heightIn(min = 40.dp)
-            .background(Color(0xFF2A2A2A), RoundedCornerShape(20.dp))
-            .border(1.dp, Color(0xFF3A3A3A), RoundedCornerShape(20.dp))
+            .heightIn(min = 48.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "Scroll to the latest messages", onClick = onClick)
             .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -438,13 +446,14 @@ private fun ChatInput(
     }
     val muted = muteEnds?.let { it > now } == true
     val placeholder = when {
-        me == null -> "Write something ..."
+        me == null -> "Log in to chat"
         muted -> "Sorry, ${me!!.nick}, you are muted. You can chat again ${ChatRepository.inDuration(muteEnds!! - now)}."
         else -> "Write something ${me!!.nick} ..."
     }
     val subLocked = subOnly > 0 && me?.isPrivileged != true && (me?.subTier ?: 0) < subOnly
+    val container = MaterialTheme.colorScheme.surfaceContainer
     Row(
-        Modifier.fillMaxWidth().background(ChatColors.Background).padding(start = 6.dp, end = 6.dp, top = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextField(
@@ -461,7 +470,7 @@ private fun ChatInput(
             // Signed out, sending keeps the text for after you sign in and opens the login
             keyboardActions = KeyboardActions(onSend = { if (value.text.isBlank() && me == null) onLogin() else onSend() }),
             suffix = if (value.text.length > 400) {
-                { Text("${value.text.length}/512", fontSize = 11.sp, color = if (value.text.length > 512) ChatColors.Error else Color(0xFF838383)) }
+                { Text("${value.text.length}/512", fontSize = 11.sp, color = if (value.text.length > 512) ChatColors.Error else MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 null
             },
@@ -469,15 +478,21 @@ private fun ChatInput(
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = ChatColors.Bright, fontSize = (14 * settings.chatFontScale).sp),
             shape = RoundedCornerShape(10.dp),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color(0xFF151515),
-                unfocusedContainerColor = Color(0xFF151515),
+                focusedContainerColor = container,
+                unfocusedContainerColor = container,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 140.dp),
         )
-        IconButton(onClick = { if (value.text.isBlank() && me == null) onLogin() else onSend() }, enabled = value.text.isNotBlank() || me == null) {
-            Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (value.text.isNotBlank()) MaterialTheme.colorScheme.primary else Color(0xFF555555))
+        if (me == null) {
+            // Signed out, the way forward is logging in; anything typed is kept for afterwards
+            TextButton(onClick = { if (value.text.isBlank()) onLogin() else onSend() }) { Text("Log in") }
+        } else {
+            val ready = value.text.isNotBlank()
+            IconButton(onClick = onSend, enabled = ready) {
+                Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (ready) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+            }
         }
     }
 }
@@ -516,13 +531,15 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
     }
     if (suggestions.isEmpty() || (suggestions.size == 1 && suggestions[0] == word)) return
     Row(
-        Modifier.fillMaxWidth().background(Color(0xFF111111)).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         suggestions.forEach { s ->
             val emote = emotes.byPrefix[s]
             Row(
-                Modifier.background(Color(0xFF1E1E1E), RoundedCornerShape(8.dp)).clickable {
+                // The chip stays compact; the space around it still counts as its touch target
+                Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button) {
                     val replaced = text.substring(0, start) + s + " " + text.substring(caret)
                     val pos = start + s.length + 1
                     onPick(TextFieldValue(replaced, TextRange(pos)))
@@ -549,20 +566,22 @@ private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
         }
     }
     Row(
-        Modifier.fillMaxWidth().background(Color(0xFF111111)).horizontalScroll(rememberScrollState()).padding(4.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        val full = MaterialTheme.colorScheme.surfaceContainerHighest
+        val spent = MaterialTheme.colorScheme.surfaceContainer
         events.forEach { ev ->
             val color = eventColor(ev)
             val total = (ev.expiresAt - ev.timestamp).coerceAtLeast(1)
             val left = ((ev.expiresAt - now).toFloat() / total).coerceIn(0f, 1f)
             Box(
                 Modifier
+                    .minimumInteractiveComponentSize()
                     .border(1.dp, color, RoundedCornerShape(12.dp))
                     .background(
-                        androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            0f to Color(0xFF282828), left to Color(0xFF282828), left to Color(0xFF151515), 1f to Color(0xFF151515),
-                        ),
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(0f to full, left to full, left to spent, 1f to spent),
                         RoundedCornerShape(12.dp),
                     )
                     .clickable(role = Role.Button) { onClick(ev) }
@@ -574,8 +593,13 @@ private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
     }
 }
 
+/**
+ * The pinned message as one line above chat, taking its own space instead of covering messages; the
+ * arrow opens the whole message.
+ */
 @Composable
-private fun PinnedCard(
+private fun PinnedStrip(
+    uuid: String,
     nick: String,
     text: String,
     canUnpin: Boolean,
@@ -584,39 +608,54 @@ private fun PinnedCard(
     actions: LineActions,
     onDismiss: () -> Unit,
     onUnpin: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
     val segments = remember(text) { graph.chat.formatter.format(text, null).segments }
-    Column(
-        modifier
-            .padding(6.dp)
-            .fillMaxWidth()
-            .background(Color(0xFF151515), RoundedCornerShape(10.dp))
-            .border(1.dp, Color(0xFF505050), RoundedCornerShape(10.dp))
-            .padding(8.dp),
+    var expanded by rememberSaveable(uuid) { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 8.dp),
+        verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.PushPin, null, tint = ChatColors.Bright, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Pinned by $nick", color = Color(0xFF9A9A9A), fontSize = 12.sp, modifier = Modifier.weight(1f))
-            if (canUnpin) {
-                Text(
-                    "Unpin",
-                    color = ChatColors.Error,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onUnpin).padding(horizontal = 8.dp, vertical = 12.dp),
-                )
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Close, "Hide pinned message", tint = Color(0xFF9A9A9A), modifier = Modifier.size(18.dp))
-            }
-        }
+        Icon(Icons.Filled.PushPin, "Pinned message", tint = muted, modifier = Modifier.padding(top = if (expanded) 16.dp else 0.dp).size(16.dp))
         val line = ChatLine.User(0, 0, io.github.jordanwoodson.tinyscreen.chat.ChatUser(nick = nick), text, segments,
             false, false, false, null, emptySet(), "")
-        Box(Modifier.heightIn(max = 160.dp)) {
-            ChatLineView(line, ctx.copy(showTime = false, focused = null), actions, inline, continued = true)
+        Column(Modifier.weight(1f).padding(vertical = if (expanded) 8.dp else 0.dp)) {
+            Box(Modifier.heightIn(max = 160.dp).then(if (expanded) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+                ChatLineView(line, ctx.copy(showTime = false, focused = null, me = null), actions, inline, maxLines = if (expanded) Int.MAX_VALUE else 1)
+            }
+            if (expanded && canUnpin) {
+                TextButton(onClick = onUnpin) { Text("Unpin for everyone", color = ChatColors.Error) }
+            }
         }
+        IconButton(onClick = { expanded = !expanded }) {
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                if (expanded) "Collapse pinned message" else "Show the whole pinned message",
+                tint = muted,
+            )
+        }
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Filled.Close, "Hide pinned message", tint = muted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** A filter that's on, over the top of chat: tap to turn it off. */
+@Composable
+private fun FilterChipOverlay(label: String, offLabel: String, onOff: () -> Unit) {
+    Row(
+        Modifier
+            .padding(start = 6.dp, top = 6.dp)
+            .heightIn(min = 36.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClickLabel = offLabel, onClick = onOff)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = ChatColors.Bright, fontSize = 12.sp)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Filled.Close, null, tint = ChatColors.Bright, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -632,25 +671,27 @@ private fun PollPanel(poll: PollState, onVote: (Int) -> Unit, onClose: () -> Uni
     val elapsed = (now + poll.serverOffsetMs - poll.startMs).coerceAtLeast(0)
     val remaining = (1f - elapsed.toFloat() / poll.durationMs).coerceIn(0f, 1f)
     val winner = if (poll.ended) poll.totals.indices.maxByOrNull { poll.totals[it] } else null
-    Column(Modifier.fillMaxWidth().background(Color(0xFF151515)).padding(10.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 10.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(poll.question, color = ChatColors.Bright, fontWeight = FontWeight.Bold, fontSize = fontSize, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Close, "Hide poll", tint = Color(0xFF9A9A9A), modifier = Modifier.size(18.dp))
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, "Hide poll", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         }
         Text(
             if (poll.ended) "Poll ended! ${poll.totalVotes} votes cast." else
                 "${if (poll.weighted) "Sub-weighted poll" else "Poll"} started by ${poll.startedBy} for ${poll.durationMs / 1000} seconds.  ·  ${poll.totalVotes} votes",
-            color = Color(0xFF9A9A9A),
+            color = scheme.onSurfaceVariant,
             fontSize = 12.sp,
+            modifier = Modifier.padding(end = 10.dp),
         )
         if (!poll.ended) {
-            Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().height(3.dp).background(Color(0xFF333333))) {
+            Box(Modifier.padding(top = 6.dp, bottom = 6.dp, end = 10.dp).fillMaxWidth().height(3.dp).background(scheme.surfaceContainerHighest)) {
                 Box(Modifier.fillMaxWidth(remaining).height(3.dp).background(MaterialTheme.colorScheme.primary))
             }
         }
-        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(end = 10.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
             poll.options.forEachIndexed { i, option ->
                 val votes = poll.totals.getOrElse(i) { 0 }
                 val pct = if (poll.totalVotes > 0) votes.toFloat() / poll.totalVotes else 0f
@@ -659,22 +700,22 @@ private fun PollPanel(poll: PollState, onVote: (Int) -> Unit, onClose: () -> Uni
                     Modifier
                         .padding(vertical = 3.dp)
                         .fillMaxWidth()
-                        .background(if (mine) Color(0xFF333333) else Color(0xFF1E1E1E), RoundedCornerShape(6.dp))
+                        .background(if (mine) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh, RoundedCornerShape(6.dp))
                         .clickable(enabled = poll.canVote && !poll.ended, role = Role.Button, onClickLabel = "Vote for option ${i + 1}") { onVote(i + 1) },
                 ) {
                     Box(
-                        Modifier.fillMaxWidth(pct).height(34.dp).background(
+                        Modifier.fillMaxWidth(pct).height(40.dp).background(
                             if (winner == i) Color(0xFF4C7C42) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                             RoundedCornerShape(6.dp),
                         ),
                     )
-                    Row(Modifier.padding(horizontal = 8.dp).height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(20.dp).background(Color(0xFF333333), CircleShape), contentAlignment = Alignment.Center) {
+                    Row(Modifier.padding(horizontal = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(20.dp).background(scheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
                             Text("${i + 1}", color = ChatColors.Bright, fontSize = 11.sp)
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(option, color = ChatColors.Bright, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${(pct * 100).toInt()}% ($votes votes)", color = Color(0xFF9A9A9A), fontSize = 12.sp)
+                        Text("${(pct * 100).toInt()}% ($votes votes)", color = scheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }

@@ -3,8 +3,11 @@ package io.github.jordanwoodson.tinyscreen.player
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -20,13 +23,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -46,6 +51,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -66,12 +72,13 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -95,15 +103,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
@@ -113,7 +124,6 @@ import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val Scrim = Color.Black.copy(alpha = 0.45f)
 private val LiveRed = Color(0xFFE53935)
@@ -133,6 +143,8 @@ fun VideoPlayer(
     modifier: Modifier = Modifier,
     chatVisible: Boolean? = null,
     onToggleChat: (() -> Unit)? = null,
+    /** Opens the app menu; offered where nothing else on screen does (landscape with chat hidden). */
+    onMenu: (() -> Unit)? = null,
     onReload: () -> Unit = {},
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
@@ -150,6 +162,7 @@ fun VideoPlayer(
         interactionTick++
         controlsVisible = true
     }
+    val taps = remember { TapTracker() }
 
     val context = LocalContext.current
     val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
@@ -189,22 +202,38 @@ fun VideoPlayer(
                 role = Role.Button
                 onClick(label = "Show player controls") { poke(); true }
             } else Modifier)
-            .pointerInput(state.canSeek) {
+            .pointerInput(Unit) {
+                // A tap acts at once: waiting to see whether a second one follows (as onDoubleTap does)
+                // delays every show and hide of the controls. A second tap in the same third of the
+                // video takes back what the first did and seeks or pauses; further taps keep seeking.
                 detectTapGestures(
-                    onTap = {
-                        if (controlsVisible) controlsVisible = false else poke()
-                    },
-                    onDoubleTap = { offset ->
-                        if (!state.canSeek && !state.isLive) return@detectTapGestures
-                        val third = size.width / 3f
-                        when {
-                            offset.x < third -> {
-                                holder.player.seekBack(); seekFeedback = "−10s"
+                    onTap = { offset ->
+                        val now = SystemClock.uptimeMillis()
+                        val zone = (offset.x / (size.width / 3f)).toInt().coerceIn(0, 2)
+                        val again = (state.canSeek || state.isLive) && zone == taps.zone &&
+                            now - taps.at <= viewConfiguration.doubleTapTimeoutMillis
+                        taps.at = now
+                        taps.zone = zone
+                        if (!again) {
+                            taps.visibleBefore = controlsVisible
+                            taps.seeked = 0
+                            if (controlsVisible) controlsVisible = false else poke()
+                            return@detectTapGestures
+                        }
+                        controlsVisible = taps.visibleBefore
+                        interactionTick++
+                        when (zone) {
+                            0 -> {
+                                holder.player.seekBack(); taps.seeked += 10; seekFeedback = "−${taps.seeked}s"
                             }
-                            offset.x > third * 2 -> {
-                                holder.player.seekForward(); seekFeedback = "+10s"
+                            2 -> {
+                                holder.player.seekForward(); taps.seeked += 10; seekFeedback = "+${taps.seeked}s"
                             }
-                            else -> if (state.isPlaying) holder.player.pause() else holder.resume()
+                            else -> {
+                                if (state.isPlaying) holder.player.pause() else holder.resume()
+                                // A third tap starts over instead of toggling again
+                                taps.zone = -1
+                            }
                         }
                     },
                 )
@@ -316,10 +345,14 @@ fun VideoPlayer(
                     val (headline, detail) = when (recovery) {
                         Recovery.WaitingForNetwork -> "No connection" to "Resumes when you're back online"
                         Recovery.Offline -> "Stream ended" to "The channel is offline"
-                        else -> "Playback error" to err.errorCodeName
+                        else -> "Can't play this right now" to errorDetail(err)
                     }
                     Text(headline, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(detail, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Text(detail, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, textAlign = TextAlign.Center)
+                    if (recovery != Recovery.WaitingForNetwork && recovery != Recovery.Offline) {
+                        // Kept small for bug reports; the sentence above is the explanation
+                        Text("Error ${err.errorCode}", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+                    }
                     Spacer(Modifier.height(8.dp))
                     FilledTonalButton(onClick = onReload) {
                         Icon(Icons.Filled.Refresh, null)
@@ -345,6 +378,7 @@ fun VideoPlayer(
                     isFullscreen = isFullscreen,
                     chatVisible = chatVisible,
                     onToggleChat = onToggleChat,
+                    onMenu = onMenu,
                     onToggleFullscreen = onToggleFullscreen?.let { toggle -> { poke(); toggle() } },
                     onEnterPip = onEnterPip,
                     onSettings = { showSettings = true },
@@ -362,6 +396,14 @@ fun VideoPlayer(
     }
 }
 
+/** The last tap on the video, to tell a double tap from two separate ones. */
+private class TapTracker {
+    var at = 0L
+    var zone = -1
+    var visibleBefore = true
+    var seeked = 0
+}
+
 @Composable
 private fun Controls(
     state: PlayerUiState,
@@ -371,6 +413,7 @@ private fun Controls(
     isFullscreen: Boolean,
     chatVisible: Boolean?,
     onToggleChat: (() -> Unit)?,
+    onMenu: (() -> Unit)?,
     onToggleFullscreen: (() -> Unit)?,
     onEnterPip: () -> Unit,
     onSettings: () -> Unit,
@@ -395,6 +438,9 @@ private fun Controls(
             Modifier.fillMaxWidth().align(Alignment.TopStart).padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onMenu != null) {
+                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, "Menu", tint = Color.White) }
+            }
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 if (!title.isNullOrBlank()) {
                     Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
@@ -426,7 +472,7 @@ private fun Controls(
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.35f),
-                modifier = Modifier.size(64.dp).clip(CircleShape).clickable {
+                modifier = Modifier.size(64.dp).clip(CircleShape).clickable(role = Role.Button) {
                     onInteract()
                     when {
                         state.error != null -> onReload()
@@ -439,17 +485,19 @@ private fun Controls(
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val icon = when {
-                        state.isEnded -> Icons.Filled.Replay
-                        state.playWhenReady -> Icons.Filled.Pause
-                        else -> Icons.Filled.PlayArrow
+                    val (icon, label) = when {
+                        state.isEnded -> Icons.Filled.Replay to "Replay"
+                        state.playWhenReady -> Icons.Filled.Pause to "Pause"
+                        else -> Icons.Filled.PlayArrow to "Play"
                     }
-                    Icon(icon, "Play/pause", tint = Color.White, modifier = Modifier.size(40.dp))
+                    Icon(icon, label, tint = Color.White, modifier = Modifier.size(40.dp))
                 }
             }
             if (state.canSeek) {
-                IconButton(onClick = { player.seekForward(); onInteract() }) {
-                    Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(34.dp))
+                // There's nothing ahead of the live edge to skip to
+                val ahead = !state.isLive || !state.atLiveEdge
+                IconButton(onClick = { player.seekForward(); onInteract() }, enabled = ahead) {
+                    Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = Color.White.copy(alpha = if (ahead) 1f else 0.38f), modifier = Modifier.size(34.dp))
                 }
             }
         }
@@ -480,7 +528,7 @@ private fun Controls(
                 IconButton(onClick = { player.volume = if (player.volume > 0f) 0f else 1f; onInteract() }) {
                     Icon(
                         if (state.volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        "Mute",
+                        if (state.volume == 0f) "Unmute" else "Mute",
                         tint = Color.White,
                     )
                 }
@@ -489,7 +537,11 @@ private fun Controls(
                 }
                 if (onToggleFullscreen != null) {
                     IconButton(onClick = onToggleFullscreen) {
-                        Icon(if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Fullscreen", tint = Color.White)
+                        Icon(
+                            if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = Color.White,
+                        )
                     }
                 }
             }
@@ -501,8 +553,10 @@ private fun Controls(
 private fun LiveChip(atEdge: Boolean, offsetMs: Long, onClick: () -> Unit) {
     Row(
         Modifier
+            // The chip stays compact; the space around it still counts as its touch target
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "Go to live", onClick = onClick)
             .background(if (atEdge) LiveRed else Color.White.copy(alpha = 0.18f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -520,7 +574,7 @@ private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
     var dragValue by remember { mutableFloatStateOf(0f) }
     val duration = state.durationMs.coerceAtLeast(1)
     val progress = if (dragging) dragValue else (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    Column {
+    Box {
         Slider(
             value = progress,
             onValueChange = { dragging = true; dragValue = it },
@@ -533,10 +587,21 @@ private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
                 activeTrackColor = MaterialTheme.colorScheme.primary,
                 inactiveTrackColor = Color.White.copy(alpha = 0.3f),
             ),
-            modifier = Modifier.fillMaxWidth().height(28.dp),
+            modifier = Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Seek" },
         )
         if (dragging) {
-            Text(formatDuration((dragValue * duration).toLong()), color = Color.White, style = MaterialTheme.typography.labelSmall)
+            // Floats above the thumb without taking space, so the bar stays under the finger
+            Text(
+                formatDuration((dragValue * duration).toLong()),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-30).dp)
+                    .wrapContentWidth(BiasAlignment.Horizontal(dragValue * 2 - 1))
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
@@ -555,7 +620,25 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
     // The video size changes whenever the rendition does
     val playing = remember(state.videoSize) { holder.playingQualityLabel() }
     var page by remember { mutableStateOf("main") }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // On a list of choices, Back goes up to the settings rather than closing them
+    ModalBottomSheet(onDismissRequest = onDismiss, properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == "main")) {
+        BackHandler(enabled = page != "main") { page = "main" }
+        if (page != "main") {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { page = "main" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Text(
+                    when (page) {
+                        "quality" -> "Quality"
+                        "captions" -> "Captions"
+                        "audio tracks" -> "Audio track"
+                        "speed" -> "Playback speed"
+                        else -> "Sleep timer"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+        }
         when (page) {
             "quality" -> LazyColumn {
                 val auto = selected == null && active == Quality.AUTO
@@ -584,7 +667,7 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
             }
             "speed" -> LazyColumn {
                 items(listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)) { s ->
-                    SheetOption("${s}×", selected = state.speed == s) { holder.player.setPlaybackSpeed(s); onDismiss() }
+                    SheetOption(if (s == 1f) "Normal" else "${s}×", selected = state.speed == s) { holder.player.setPlaybackSpeed(s); onDismiss() }
                 }
             }
             "sleep" -> LazyColumn {
@@ -641,9 +724,7 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                 )
             }
         }
-        if (page != "main") {
-            TextButton(onClick = { page = "main" }, modifier = Modifier.padding(start = 8.dp, bottom = 16.dp)) { Text("Back") }
-        }
+        if (page != "main") Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -690,11 +771,33 @@ private fun adjustBrightness(context: Context, delta: Float): Float {
     val activity = context as? Activity ?: return 0f
     val window = activity.window
     val attrs = window.attributes
-    val current = if (attrs.screenBrightness < 0f) 0.5f else attrs.screenBrightness
+    // The first swipe starts from what the screen is showing now, not from a made-up middle
+    val current = if (attrs.screenBrightness < 0f) systemBrightness(context) else attrs.screenBrightness
     val next = (current + delta).coerceIn(0.01f, 1f)
     attrs.screenBrightness = next
     window.attributes = attrs
     return next
+}
+
+/** The system's brightness setting as a window brightness, or the middle when it can't be read. */
+private fun systemBrightness(context: Context): Float =
+    runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f }
+        .getOrDefault(0.5f).coerceIn(0.01f, 1f)
+
+/** What went wrong, for someone who doesn't know the player's error codes. */
+private fun errorDetail(err: PlaybackException): String = when (err.errorCode) {
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't reach the stream. Check your connection."
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE -> "The stream isn't available at the moment."
+    PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> "Playback fell too far behind the live stream."
+    in 2000..2999 -> "The stream couldn't be loaded."
+    in 3000..3999 -> "The stream sent something the player couldn't read."
+    in 4000..4999 -> "This phone couldn't decode the video."
+    in 5000..5999 -> "The audio couldn't be played."
+    in 6000..6999 -> "This video is protected and can't be played here."
+    else -> "Something went wrong while playing."
 }
 
 private fun resetBrightness(context: Context) {

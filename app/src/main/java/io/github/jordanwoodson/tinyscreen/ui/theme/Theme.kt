@@ -53,6 +53,8 @@ fun TinyscreenTheme(
             surfaceContainerLowest = Color.Black,
             surfaceContainerLow = Color(0xFF080808),
             surfaceContainer = Color(0xFF0E0E0E),
+            surfaceContainerHigh = Color(0xFF161616),
+            surfaceContainerHighest = Color(0xFF1F1F1F),
         )
     } else {
         base
