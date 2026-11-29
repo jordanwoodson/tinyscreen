@@ -155,6 +155,9 @@ class ChatRepository(
     /** Incoming whispers and highlights, for notifications. */
     @Volatile var accountGeneration = 0L
         private set
+    private val _sessionGeneration = MutableStateFlow(0)
+    /** Incremented on login/logout so web chat reloads with the updated session. */
+    val sessionGeneration: StateFlow<Int> = _sessionGeneration.asStateFlow()
     private val _alerts = MutableSharedFlow<Pair<Long, ChatAlert>>(extraBufferCapacity = 16)
     val alerts: SharedFlow<Pair<Long, ChatAlert>> = _alerts.asSharedFlow()
 
@@ -1452,9 +1455,37 @@ class ChatRepository(
     /** Checks the session after a WebView login. */
     suspend fun refreshMe(): Boolean {
         val user = ChatApi.me()
-        if (user != null) return true
+        if (user != null) {
+            withContext(dispatcher) {
+                val previous = _me.value?.key ?: prefs.getString(PREF_NICK, null)?.lowercase()
+                if (previous != null && previous != user.key) resetAccount()
+                _me.value = user
+                prefs.edit().putString(PREF_NICK, user.nick).apply()
+            }
+            _sessionGeneration.value++
+            return true
+        }
         val cookies = WebViewCookieJar.cookieHeader("https://www.destiny.gg").orEmpty()
-        return cookies.contains("sid=") || cookies.contains("rememberme=")
+        val hasSession = cookies.contains("sid=") || cookies.contains("rememberme=")
+        if (hasSession) _sessionGeneration.value++
+        return hasSession
+    }
+
+    /** Refreshes [me] over HTTP when native chat's socket isn't running (such as in web chat mode). */
+    fun syncAccountFromSession() {
+        appScope.launch {
+            val user = ChatApi.me()
+            withContext(dispatcher) {
+                if (user != null) {
+                    val previous = _me.value?.key ?: prefs.getString(PREF_NICK, null)?.lowercase()
+                    if (previous != null && previous != user.key) resetAccount()
+                    _me.value = user
+                    prefs.edit().putString(PREF_NICK, user.nick).apply()
+                } else if (!wanted) {
+                    _me.value = null
+                }
+            }
+        }
     }
 
     private fun resetAccount() {
@@ -1478,7 +1509,11 @@ class ChatRepository(
         onAccountReset()
     }
 
-    fun logout() {
+    /**
+     * Signs out of destiny.gg, clears its cookies (and optionally all third-party OAuth cookies),
+     * reconnects chat as a guest, and calls [onCleared] on the main thread once cookies are flushed.
+     */
+    fun logout(clearThirdPartyCookies: Boolean = false, onCleared: () -> Unit = {}) {
         val url = "https://www.destiny.gg/logout"
         val oldCookies = WebViewCookieJar.cookieHeader(url)
         appScope.launch {
@@ -1489,7 +1524,17 @@ class ChatRepository(
                 reconnectJob?.cancel()
                 resetAccount()
             }
-            WebViewCookieJar.clearDestinyGg { reconnect() }
+            val afterClear = {
+                _sessionGeneration.value++
+                reconnect()
+                appScope.launch { onCleared() }
+                Unit
+            }
+            if (clearThirdPartyCookies) {
+                WebViewCookieJar.clearAll(afterClear)
+            } else {
+                WebViewCookieJar.clearDestinyGg(afterClear)
+            }
             // Server logout uses only the old session. Its response must never change a later login.
             if (!oldCookies.isNullOrBlank()) withContext(Dispatchers.IO) {
                 runCatching {

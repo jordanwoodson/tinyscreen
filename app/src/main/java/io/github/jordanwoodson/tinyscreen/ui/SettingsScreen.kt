@@ -17,13 +17,17 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,10 +93,16 @@ fun SettingsScreen(
     settings: AppSettings,
     /** Whether the current network is metered, i.e. which quality setting is in use. */
     metered: Boolean,
+    nick: String?,
     onChange: ((AppSettings) -> AppSettings) -> Unit,
+    onLogin: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onLogout: () -> Unit,
+    onClearPlatformLogins: () -> Unit,
     onBack: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
+    var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val notifications = android.Manifest.permission.POST_NOTIFICATIONS
@@ -135,6 +145,49 @@ fun SettingsScreen(
         fun entry(page: SettingsPage, words: String, content: @Composable () -> Unit) = add(SettingsEntry(page, words, content))
         fun toggle(page: SettingsPage, title: String, subtitle: String?, checked: Boolean, change: (Boolean) -> Unit) =
             entry(page, "$title ${subtitle.orEmpty()}") { Toggle(title, subtitle, checked, change) }
+
+        entry(SettingsPage.Account, "destiny.gg account signed in user profile login") {
+            ListItem(
+                leadingContent = { Icon(Icons.Filled.Person, null) },
+                headlineContent = { Text(nick ?: "Not signed in") },
+                supportingContent = { Text(if (nick != null) "Signed in to destiny.gg chat" else "Sign in to chat, whisper, and vote in polls") },
+            )
+        }
+        if (nick != null) {
+            entry(SettingsPage.Account, "Switch account change user destiny.gg login") {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.SwitchAccount, null) },
+                    headlineContent = { Text("Switch account") },
+                    supportingContent = { Text("Sign out of $nick and log in with a different destiny.gg account") },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onSwitchAccount),
+                )
+            }
+            entry(SettingsPage.Account, "Log out sign out disconnect destiny.gg account") {
+                ListItem(
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
+                    headlineContent = { Text("Log out") },
+                    supportingContent = { Text("Sign out of $nick and return to guest mode") },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onLogout),
+                )
+            }
+        } else {
+            entry(SettingsPage.Account, "Log in sign in destiny.gg account") {
+                ListItem(
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.Login, null) },
+                    headlineContent = { Text("Log in to destiny.gg") },
+                    supportingContent = { Text("Sign in to write in chat, whisper, and vote in polls") },
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onLogin),
+                )
+            }
+        }
+        entry(SettingsPage.Account, "Sign out platform chats Kick YouTube Twitch Rumble Facebook cookies logout switch") {
+            ListItem(
+                leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
+                headlineContent = { Text("Sign out of platform chats") },
+                supportingContent = { Text("Clear Kick, YouTube, Twitch, Rumble and Facebook chat logins without signing out of destiny.gg") },
+                modifier = Modifier.clickable(role = Role.Button) { confirmClearPlatforms = true },
+            )
+        }
 
         entry(SettingsPage.Playback, "Preferred platform Kick YouTube Twitch Rumble") {
             ChoiceRow(
@@ -294,10 +347,16 @@ fun SettingsScreen(
             if (search.isEmpty()) {
                 items(SettingsPage.entries.size) { index ->
                     val p = SettingsPage.entries[index]
+                    val subtitle = if (p == SettingsPage.Account) {
+                        if (nick != null) "Signed in as $nick · Switch account or log out"
+                        else "Not signed in · Log in or manage platform chats"
+                    } else {
+                        p.summary
+                    }
                     ListItem(
                         leadingContent = { Icon(p.icon, null) },
                         headlineContent = { Text(p.title) },
-                        supportingContent = { Text(p.summary) },
+                        supportingContent = { Text(subtitle) },
                         modifier = Modifier.clickable(role = Role.Button) { page = p },
                     )
                 }
@@ -351,6 +410,18 @@ fun SettingsScreen(
         null -> Unit
     }
 
+    if (confirmClearPlatforms) {
+        AlertDialog(
+            onDismissRequest = { confirmClearPlatforms = false },
+            title = { Text("Sign out of platform chats?") },
+            text = { Text("Clears saved Kick, YouTube, Twitch, Rumble and Facebook chat sessions. Your destiny.gg login stays signed in.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClearPlatforms = false; onClearPlatformLogins() }) { Text("Sign out") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearPlatforms = false }) { Text("Cancel") } },
+        )
+    }
+
     when (editing) {
         "highlight" -> WordListDialog("Highlight words", settings.highlightWords, onDismiss = { editing = null }) { words ->
             onChange { it.copy(highlightWords = words) }
@@ -369,6 +440,7 @@ fun SettingsScreen(
 
 /** The pages Settings is split into, in the order the first page lists them. */
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
+    Account("Account", "Log in, switch account, log out, platform chats", Icons.Filled.Person),
     Playback("Playback", "Quality, preferred platform, background play, ads, links", Icons.Filled.PlayCircle),
     Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
     Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),

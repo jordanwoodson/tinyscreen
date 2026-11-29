@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -50,13 +52,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,8 +160,144 @@ fun StreamControls(
     modifier: Modifier = Modifier,
     /** In a narrow column, where buttons beside the title would squeeze it to a few words. */
     buttonsBelowTitle: Boolean = false,
+    /** In portrait on a phone, start as a single compact bar that expands on tap to save vertical room for chat. */
+    collapsible: Boolean = false,
 ) {
-    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 12.dp, top = 8.dp)) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val showFull = !collapsible || expanded
+    val title = when (content) {
+        is Content.Embedded -> content.meta?.metadata?.title ?: resolvedTitle
+            ?: "Embedding ${content.meta?.metadata?.displayName ?: content.embed.displayId}"
+        is Content.Host -> content.hosting.title ?: "Hosting ${content.hosting.displayName}"
+        is Content.Live -> content.entry.statusText ?: "Destiny is live"
+        Content.Offline -> "Destiny is offline"
+    }
+    // What you can do with what's playing sits by its title; everything else is under More
+    val buttons: @Composable (Modifier) -> Unit = { first ->
+        if (content is Content.Embedded) {
+            TitleButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed, modifier = first)
+        }
+        if (content is Content.Live && content.allLive.size >= 2) {
+            TitleButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform, modifier = first)
+        }
+    }
+    val more: @Composable () -> Unit = {
+        var menu by remember { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { menu = true }, modifier = if (collapsible && !showFull) Modifier.size(38.dp) else Modifier) {
+                Icon(Icons.Filled.MoreVert, "More", modifier = if (collapsible && !showFull) Modifier.size(19.dp) else Modifier)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val embed = content.embed
+                if (embed != null) {
+                    if (canTogglePlayer) {
+                        DropdownMenuItem(
+                            text = { Text(if (usingWebPlayer) "Use native player" else "Use web player") },
+                            leadingIcon = { Icon(if (usingWebPlayer) Icons.Filled.SmartDisplay else Icons.Filled.Language, null) },
+                            onClick = { menu = false; onTogglePlayer() },
+                        )
+                    }
+                    if (embed.platform != "kick-clip") {
+                        DropdownMenuItem(
+                            text = { Text("Reload stream") },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                            onClick = { menu = false; onReload() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        leadingIcon = { Icon(Icons.Filled.Share, null) },
+                        onClick = { menu = false; onShare(embed.bigscreenUrl) },
+                    )
+                    if (momentUrl != null) {
+                        DropdownMenuItem(
+                            text = { Text("Share this moment") },
+                            leadingIcon = { Icon(Icons.Filled.Share, null) },
+                            onClick = { menu = false; momentUrl()?.let(onShare) },
+                        )
+                    }
+                    platformPageUrl(embed)?.let { url ->
+                        DropdownMenuItem(
+                            text = { Text("Open on ${embed.platformName}") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                            onClick = { menu = false; onOpenUrl(url) },
+                        )
+                    }
+                }
+                DropdownMenuItem(
+                    text = { Text("Open destiny.gg/bigscreen") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                    onClick = { menu = false; onOpenUrl(embed?.bigscreenUrl ?: "https://www.destiny.gg/bigscreen") },
+                )
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Subscribe") },
+                    leadingIcon = { Icon(Icons.Filled.Star, null) },
+                    onClick = { menu = false; onOpenUrl("https://www.destiny.gg/subscribe") },
+                )
+                DropdownMenuItem(
+                    text = { Text("Donate") },
+                    leadingIcon = { Icon(Icons.Filled.AttachMoney, null) },
+                    onClick = { menu = false; onOpenUrl("https://www.destiny.gg/donate") },
+                )
+            }
+        }
+    }
+
+    if (!showFull) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(role = Role.Button, onClickLabel = "Expand stream details") { expanded = true }
+                .padding(start = 10.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (content) {
+                is Content.Embedded -> Badge("Embed", BadgeTone.Danger, platformIcon(content.embed.platform))
+                is Content.Host -> Badge("Host", BadgeTone.Danger, platformIcon(content.hosting.platform ?: ""))
+                is Content.Live -> Badge(if (content.premiere) "Premiere" else "Live", BadgeTone.Danger, platformIcon(content.entry.platform ?: ""))
+                Content.Offline -> Badge("Offline", BadgeTone.Neutral)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (content is Content.Embedded) {
+                IconButton(onClick = onCloseEmbed, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Close, "Close Embed", modifier = Modifier.size(18.dp))
+                }
+            } else if (content is Content.Live && content.allLive.size >= 2) {
+                IconButton(onClick = onChangePlatform, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.SyncAlt, "Change Platform", modifier = Modifier.size(18.dp))
+                }
+            }
+            Icon(
+                Icons.Filled.ExpandMore,
+                "Show stream details",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            more()
+        }
+        return
+    }
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .then(
+                if (collapsible) Modifier.clickable(role = Role.Button, onClickLabel = "Collapse stream details") { expanded = false }
+                else Modifier,
+            )
+            .padding(start = 12.dp, top = 8.dp),
+    ) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -200,82 +338,6 @@ fun StreamControls(
                 Content.Offline -> Unit
             }
         }
-        val title = when (content) {
-            is Content.Embedded -> content.meta?.metadata?.title ?: resolvedTitle
-                ?: "Embedding ${content.meta?.metadata?.displayName ?: content.embed.displayId}"
-            is Content.Host -> content.hosting.title ?: "Hosting ${content.hosting.displayName}"
-            is Content.Live -> content.entry.statusText ?: "Destiny is live"
-            Content.Offline -> "Destiny is offline"
-        }
-        // What you can do with what's playing sits by its title; everything else is under More
-        val buttons: @Composable (Modifier) -> Unit = { first ->
-            if (content is Content.Embedded) {
-                TitleButton("Close Embed", Icons.Filled.Close, onClick = onCloseEmbed, modifier = first)
-            }
-            if (content is Content.Live && content.allLive.size >= 2) {
-                TitleButton("Change Platform", Icons.Filled.SyncAlt, onClick = onChangePlatform, modifier = first)
-            }
-        }
-        val more: @Composable () -> Unit = {
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    val embed = content.embed
-                    if (embed != null) {
-                        if (canTogglePlayer) {
-                            DropdownMenuItem(
-                                text = { Text(if (usingWebPlayer) "Use native player" else "Use web player") },
-                                leadingIcon = { Icon(if (usingWebPlayer) Icons.Filled.SmartDisplay else Icons.Filled.Language, null) },
-                                onClick = { menu = false; onTogglePlayer() },
-                            )
-                        }
-                        if (embed.platform != "kick-clip") {
-                            DropdownMenuItem(
-                                text = { Text("Reload stream") },
-                                leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-                                onClick = { menu = false; onReload() },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Share") },
-                            leadingIcon = { Icon(Icons.Filled.Share, null) },
-                            onClick = { menu = false; onShare(embed.bigscreenUrl) },
-                        )
-                        if (momentUrl != null) {
-                            DropdownMenuItem(
-                                text = { Text("Share this moment") },
-                                leadingIcon = { Icon(Icons.Filled.Share, null) },
-                                onClick = { menu = false; momentUrl()?.let(onShare) },
-                            )
-                        }
-                        platformPageUrl(embed)?.let { url ->
-                            DropdownMenuItem(
-                                text = { Text("Open on ${embed.platformName}") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
-                                onClick = { menu = false; onOpenUrl(url) },
-                            )
-                        }
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Open destiny.gg/bigscreen") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
-                        onClick = { menu = false; onOpenUrl(embed?.bigscreenUrl ?: "https://www.destiny.gg/bigscreen") },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Subscribe") },
-                        leadingIcon = { Icon(Icons.Filled.Star, null) },
-                        onClick = { menu = false; onOpenUrl("https://www.destiny.gg/subscribe") },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Donate") },
-                        leadingIcon = { Icon(Icons.Filled.AttachMoney, null) },
-                        onClick = { menu = false; onOpenUrl("https://www.destiny.gg/donate") },
-                    )
-                }
-            }
-        }
         val hasButtons = content is Content.Embedded || (content is Content.Live && content.allLive.size >= 2)
         if (buttonsBelowTitle && hasButtons) {
             Text(
@@ -288,6 +350,11 @@ fun StreamControls(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 buttons(Modifier)
                 Spacer(Modifier.weight(1f))
+                if (collapsible) {
+                    IconButton(onClick = { expanded = false }) {
+                        Icon(Icons.Filled.ExpandLess, "Collapse stream details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 more()
             }
         } else {
@@ -300,6 +367,11 @@ fun StreamControls(
                     modifier = Modifier.weight(1f).padding(vertical = 6.dp),
                 )
                 buttons(Modifier.padding(start = 8.dp))
+                if (collapsible) {
+                    IconButton(onClick = { expanded = false }) {
+                        Icon(Icons.Filled.ExpandLess, "Collapse stream details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 more()
             }
         }
@@ -343,26 +415,26 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
     Row(
         modifier
             .fillMaxWidth()
+            .heightIn(min = 38.dp)
             .background(scheme.surfaceContainerLow)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (embeds.isEmpty()) {
-            Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp))
+            Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp))
         }
         embeds.forEach { e ->
             val selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true
             val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
             Row(
                 Modifier
-                    // The chip stays compact; the space around it still counts as its touch target
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 32.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
                     .selectable(selected = selected, role = Role.Tab) { onSelect(e.embed) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 platformIcon(e.platform)?.let { Icon(painterResource(it), null, tint = tint, modifier = Modifier.size(14.dp)) }
@@ -370,7 +442,7 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
                 Text(
                     e.displayName,
                     color = tint,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 160.dp),

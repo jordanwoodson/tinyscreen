@@ -6,6 +6,7 @@ import io.github.jordanwoodson.tinyscreen.ui.Fold
 import io.github.jordanwoodson.tinyscreen.ui.ScreenLayout
 import io.github.jordanwoodson.tinyscreen.ui.WindowShape
 import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
+import io.github.jordanwoodson.tinyscreen.ui.computePortraitLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -93,5 +94,126 @@ class WindowLayoutTest {
         // Displays without a cutout report empty rectangles
         assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 0, 2076, 2076), listOf(IntRect(0, 0, 0, 0))))
         assertEquals(EdgeInsets(), clearOfCutouts(IntRect(0, 0, 2076, 2076), emptyList()))
+    }
+
+    @Test
+    fun `portrait keeps chat generously sized when the keyboard pops up`() {
+        // Standard phone (412dp wide, 515dp left above a 340dp keyboard + status bar)
+        val layout = computePortraitLayout(
+            width = 412,
+            height = 515,
+            chatOnly = false,
+            keyboardOpen = true,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 320,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertFalse(layout.showControls)
+        assertFalse(layout.showTopEmbeds)
+        assertFalse(layout.showMiniBar)
+        assertEquals(195, layout.videoHeight)
+        assertEquals(320, layout.chatHeight)
+    }
+
+    @Test
+    fun `portrait falls back to mini player bar on short screens when typing`() {
+        // Short phone (390dp wide, 380dp left above keyboard -> 60dp for video is below 96dp min)
+        val layout = computePortraitLayout(
+            width = 390,
+            height = 380,
+            chatOnly = false,
+            keyboardOpen = true,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 320,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertEquals(0, layout.videoHeight)
+        assertTrue(layout.showMiniBar)
+        assertFalse(layout.showControls)
+        assertFalse(layout.showTopEmbeds)
+        assertEquals(332, layout.chatHeight)
+    }
+
+    @Test
+    fun `portrait hides even the mini bar in tiny split-screen with keyboard`() {
+        val layout = computePortraitLayout(
+            width = 390,
+            height = 220,
+            chatOnly = false,
+            keyboardOpen = true,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 320,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertEquals(0, layout.videoHeight)
+        assertFalse(layout.showMiniBar)
+        assertEquals(220, layout.chatHeight)
+    }
+
+    @Test
+    fun `portrait shows full 16 by 9 video, controls and top embeds when keyboard is closed`() {
+        val layout = computePortraitLayout(
+            width = 412,
+            height = 850,
+            chatOnly = false,
+            keyboardOpen = false,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 220,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertEquals(231, layout.videoHeight)
+        assertFalse(layout.showMiniBar)
+        assertTrue(layout.showControls)
+        assertTrue(layout.showTopEmbeds)
+        assertEquals(537, layout.chatHeight)
+    }
+
+    @Test
+    fun `chat-only mode hides video and collapses top embeds when keyboard opens`() {
+        val closed = computePortraitLayout(
+            width = 412,
+            height = 850,
+            chatOnly = true,
+            keyboardOpen = false,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 220,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertEquals(0, closed.videoHeight)
+        assertTrue(closed.showMiniBar)
+        assertTrue(closed.showTopEmbeds)
+        assertEquals(764, closed.chatHeight)
+
+        val open = computePortraitLayout(
+            width = 412,
+            height = 515,
+            chatOnly = true,
+            keyboardOpen = true,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 320,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+        )
+        assertEquals(0, open.videoHeight)
+        assertTrue(open.showMiniBar)
+        assertFalse(open.showTopEmbeds)
+        assertEquals(467, open.chatHeight)
     }
 }

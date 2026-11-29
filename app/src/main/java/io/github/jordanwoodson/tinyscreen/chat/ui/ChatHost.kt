@@ -7,6 +7,7 @@ import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,13 +34,31 @@ fun ChatHost(
     onLogin: () -> Unit,
     onWhispers: () -> Unit,
     modifier: Modifier = Modifier,
+    showUsersRequest: Int = 0,
+    onEmoteTrayChanged: (Boolean) -> Unit = {},
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
     if (settings.webChat) {
-        LaunchedEffect(Unit) { graph.chat.stop() }
+        LaunchedEffect(Unit) {
+            graph.chat.stop()
+            graph.chat.syncAccountFromSession()
+        }
+        DisposableEffect(Unit) {
+            onEmoteTrayChanged(false)
+            onDispose {}
+        }
         WebChat(onOpenEmbed = onOpenEmbed, onOpenUrl = onOpenUrl, modifier = modifier)
     } else {
-        NativeChat(settings, onOpenEmbed, onOpenUrl, onLogin, onWhispers, modifier)
+        NativeChat(
+            settings = settings,
+            onOpenEmbed = onOpenEmbed,
+            onOpenUrl = onOpenUrl,
+            onLogin = onLogin,
+            onWhispers = onWhispers,
+            showUsersRequest = showUsersRequest,
+            onEmoteTrayChanged = onEmoteTrayChanged,
+            modifier = modifier,
+        )
     }
 }
 
@@ -50,6 +69,7 @@ private val CHAT_ORIGINS = setOf("https://www.destiny.gg", "https://destiny.gg")
 private fun WebChat(onOpenEmbed: (Embed) -> Unit, onOpenUrl: (String) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val graph = (context.applicationContext as TinyscreenApp).graph
+    val sessionGen by graph.chat.sessionGeneration.collectAsState()
     val route: (Uri) -> Boolean = route@{ uri ->
         val onDgg = isDestinyHost(uri.host)
         if (onDgg && uri.path?.startsWith("/embed/chat") == true) return@route false
@@ -105,6 +125,9 @@ private fun WebChat(onOpenEmbed: (Embed) -> Unit, onOpenUrl: (String) -> Unit, m
             }
             loadUrl("https://www.destiny.gg/embed/chat?follow=%2Fbigscreen")
         }
+    }
+    LaunchedEffect(sessionGen) {
+        if (sessionGen > 0) webView.loadUrl("https://www.destiny.gg/embed/chat?follow=%2Fbigscreen")
     }
     DisposableEffect(webView) { onDispose { webView.destroy() } }
     key(webView) {

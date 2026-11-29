@@ -1,5 +1,7 @@
 package io.github.jordanwoodson.tinyscreen
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.jordanwoodson.tinyscreen.chat.Censors
 import io.github.jordanwoodson.tinyscreen.chat.ChatFilter
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
@@ -8,6 +10,7 @@ import io.github.jordanwoodson.tinyscreen.chat.InfoKind
 import io.github.jordanwoodson.tinyscreen.chat.LinkTag
 import io.github.jordanwoodson.tinyscreen.chat.RowBuilder
 import io.github.jordanwoodson.tinyscreen.chat.Segment
+import io.github.jordanwoodson.tinyscreen.chat.ui.insertEmoteText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -91,5 +94,24 @@ class ChatRowsTest {
         val lines = listOf(userLine("me", "mine"), userLine("alice", "elsewhere"), userLine("bob", "same stream"))
         val rows = RowBuilder().build(lines, ChatFilter(meKey = "me"), Censors(), watching = setOf("bob"))
         assertEquals(listOf("same stream", "mine"), rows.map { (it.line as ChatLine.User).raw })
+    }
+
+    @Test
+    fun insertEmoteTextInsertsCleanlyAtCursorAndSelection() {
+        val empty = insertEmoteText(TextFieldValue(""), "PEPE")
+        assertEquals("PEPE ", empty.text)
+        assertEquals(TextRange(5), empty.selection)
+
+        val appended = insertEmoteText(TextFieldValue("hello", TextRange(5)), "YEE")
+        assertEquals("hello YEE ", appended.text)
+        assertEquals(TextRange(10), appended.selection)
+
+        val mid = insertEmoteText(TextFieldValue("hello world", TextRange(5)), "catJAM")
+        assertEquals("hello catJAM world", mid.text)
+        assertEquals(TextRange(12), mid.selection)
+
+        val replaced = insertEmoteText(TextFieldValue("hello bad world", TextRange(6, 9)), "PEPE")
+        assertEquals("hello PEPE world", replaced.text)
+        assertEquals(TextRange(10), replaced.selection)
     }
 }

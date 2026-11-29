@@ -29,13 +29,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,8 +73,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,15 +98,34 @@ import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import io.github.jordanwoodson.tinyscreen.ui.platformIcon
 import kotlinx.coroutines.launch
 
+/** DGG-specific actions shown in the chat header and its overflow menu. */
+class DggHeaderActions(
+    val nick: String?,
+    val unreadWhispers: Int,
+    val watchingOnly: Boolean,
+    val onWhispers: () -> Unit,
+    /** Null when web chat is active. */
+    val onUsers: (() -> Unit)?,
+    /** Null when web chat is active. */
+    val onToggleWatchingOnly: (() -> Unit)?,
+    val onLogin: () -> Unit,
+    val onSwitchAccount: () -> Unit,
+    val onLogout: () -> Unit,
+)
+
 /**
- * What the strip above chat offers besides the tabs: the app menu, and the layout's own actions
- * (Cinema Mode, chat only, swap sides, hide chat), which go in its overflow menu after the tab's.
+ * What the strip above chat offers besides the tabs: the app menu, optional quick action (like
+ * Chat-only mode in portrait), DGG chat/account actions, and the layout's own actions.
  */
 class ChatBar(
     val onMenu: () -> Unit,
     /** Reconnects destiny.gg chat; null when there's nothing to reconnect (web chat). */
     val onReconnect: (() -> Unit)?,
     val items: List<ChatBarItem> = emptyList(),
+    val dgg: DggHeaderActions? = null,
+    val quickAction: ChatBarItem? = null,
+    /** Hides the tab strip temporarily when vertical space is ultra-tight (landscape + keyboard). */
+    val hideStrip: Boolean = false,
 )
 
 class ChatBarItem(val label: String, val icon: ImageVector, val checked: Boolean = false, val onClick: () -> Unit)
@@ -121,7 +149,9 @@ fun PlatformChatPager(
     if (!settings.platformChatTabs) {
         LaunchedEffect(Unit) { model.lookUp(emptySet()); model.webViews.retain(emptySet()) }
         Column(modifier) {
-            ChatTabStrip(tabs = listOf(ChatTab.Dgg), selected = 0, onSelect = {}, bar = bar, tabMenu = null)
+            if (!bar.hideStrip) {
+                ChatTabStrip(tabs = listOf(ChatTab.Dgg), selected = 0, onSelect = {}, bar = bar, tabMenu = null)
+            }
             dggChat(Modifier.weight(1f).fillMaxWidth())
         }
         return
@@ -171,15 +201,17 @@ fun PlatformChatPager(
     var onScreen by remember { mutableStateOf(true) }
 
     Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
-        ChatTabStrip(
-            tabs = tabs,
-            selected = selected,
-            onSelect = { scope.launch { pager.animateScrollToPage(it) } },
-            bar = bar,
-            tabMenu = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
-                { dismiss -> PlatformTabMenu(tab, model, onOpenUrl, dismiss) }
-            },
-        )
+        if (!bar.hideStrip) {
+            ChatTabStrip(
+                tabs = tabs,
+                selected = selected,
+                onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+                bar = bar,
+                tabMenu = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
+                    { dismiss -> PlatformTabMenu(tab, model, onOpenUrl, dismiss) }
+                },
+            )
+        }
         ChatPages(pager, tabs, model, dggChat, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
     }
 
@@ -271,8 +303,8 @@ private fun YouTubeAppHint(tab: ChatTab.Platform, onOpenUrl: (String) -> Unit, o
 }
 
 /**
- * The one strip above chat: the app menu, the chat tabs, and an overflow menu holding the selected
- * tab's actions followed by the layout's ([ChatBar.items]).
+ * The one strip above chat: the app menu, the chat tabs, quick DGG/layout icons when wide enough,
+ * and an overflow menu holding tab/account/layout actions.
  */
 @Composable
 private fun ChatTabStrip(
@@ -283,11 +315,22 @@ private fun ChatTabStrip(
     tabMenu: (@Composable (dismiss: () -> Unit) -> Unit)?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val density = LocalDensity.current
+    var stripWidthDp by remember { mutableStateOf(400.dp) }
+    val showInlineActions = stripWidthDp >= 340.dp
+    val onDgg = tabs.getOrNull(selected) is ChatTab.Dgg
+    val dgg = bar.dgg.takeIf { onDgg }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(MaterialTheme.colorScheme.surfaceContainerLow),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .onSizeChanged { stripWidthDp = with(density) { it.width.toDp() } }
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = bar.onMenu) { Icon(Icons.Filled.Menu, "Menu", tint = muted) }
+        IconButton(onClick = bar.onMenu, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.Menu, "Menu", tint = muted, modifier = Modifier.size(20.dp))
+        }
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -295,16 +338,76 @@ private fun ChatTabStrip(
         ) {
             tabs.forEachIndexed { i, tab -> TabChip(tab, selected = i == selected, onClick = { onSelect(i) }) }
         }
+        if (dgg != null && showInlineActions) {
+            IconButton(onClick = dgg.onWhispers, modifier = Modifier.size(40.dp)) {
+                BadgedBox(badge = { if (dgg.unreadWhispers > 0) Badge { Text(if (dgg.unreadWhispers > 99) "99+" else "${dgg.unreadWhispers}") } }) {
+                    Icon(Icons.Filled.Mail, "Whispers", tint = muted, modifier = Modifier.size(19.dp))
+                }
+            }
+            dgg.onUsers?.let { openUsers ->
+                IconButton(onClick = openUsers, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.People, "Users", tint = muted, modifier = Modifier.size(19.dp))
+                }
+            }
+        }
+        bar.quickAction?.let { action ->
+            IconButton(onClick = action.onClick, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    action.icon,
+                    action.label,
+                    tint = if (action.checked) MaterialTheme.colorScheme.primary else muted,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
         var open by remember { mutableStateOf(false) }
         val dismiss = { open = false }
-        val reconnect = bar.onReconnect.takeIf { tabs.getOrNull(selected) is ChatTab.Dgg }
-        if (tabMenu != null || reconnect != null || bar.items.isNotEmpty()) {
+        val reconnect = bar.onReconnect.takeIf { onDgg }
+        val hasMenu = tabMenu != null || reconnect != null || dgg != null || bar.items.isNotEmpty()
+        if (hasMenu) {
             Box {
-                IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Chat options", tint = muted) }
+                val showDotOnMore = dgg != null && !showInlineActions && dgg.unreadWhispers > 0
+                IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
+                    BadgedBox(badge = { if (showDotOnMore) Badge() }) {
+                        Icon(Icons.Filled.MoreVert, "Chat options", tint = muted, modifier = Modifier.size(20.dp))
+                    }
+                }
                 DropdownMenu(expanded = open, onDismissRequest = dismiss) {
                     tabMenu?.invoke(dismiss)
+                    if (dgg != null) {
+                        if (!showInlineActions) {
+                            MenuItem(
+                                if (dgg.unreadWhispers > 0) "Whispers (${dgg.unreadWhispers})" else "Whispers",
+                                Icons.Filled.Mail,
+                            ) { dismiss(); dgg.onWhispers() }
+                            dgg.onUsers?.let { openUsers ->
+                                MenuItem("Users", Icons.Filled.People) { dismiss(); openUsers() }
+                            }
+                        }
+                        dgg.onToggleWatchingOnly?.let { toggleWatching ->
+                            DropdownMenuItem(
+                                text = { Text("Same stream only") },
+                                leadingIcon = { Icon(Icons.Filled.FilterAlt, null) },
+                                trailingIcon = if (dgg.watchingOnly) {
+                                    { Icon(Icons.Filled.Check, "On") }
+                                } else {
+                                    null
+                                },
+                                onClick = { dismiss(); toggleWatching() },
+                            )
+                        }
+                    }
                     reconnect?.let { MenuItem("Reconnect chat", Icons.Filled.Refresh) { dismiss(); it() } }
-                    if ((tabMenu != null || reconnect != null) && bar.items.isNotEmpty()) HorizontalDivider()
+                    if (dgg != null) {
+                        HorizontalDivider()
+                        if (dgg.nick != null) {
+                            MenuItem("Switch account", Icons.Filled.SwitchAccount) { dismiss(); dgg.onSwitchAccount() }
+                            MenuItem("Log out (${dgg.nick})", Icons.AutoMirrored.Filled.Logout) { dismiss(); dgg.onLogout() }
+                        } else {
+                            MenuItem("Log in to destiny.gg", Icons.AutoMirrored.Filled.Login) { dismiss(); dgg.onLogin() }
+                        }
+                    }
+                    if ((tabMenu != null || reconnect != null || dgg != null) && bar.items.isNotEmpty()) HorizontalDivider()
                     bar.items.forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item.label) },
@@ -336,7 +439,7 @@ private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (tab) {
@@ -353,7 +456,7 @@ private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 150.dp),
+            modifier = Modifier.widthIn(max = 140.dp),
         )
     }
 }
@@ -366,6 +469,8 @@ private fun PlatformTabMenu(tab: ChatTab.Platform, model: PlatformChatViewModel,
     MenuItem("Reload $name chat", Icons.Filled.Refresh) { dismiss(); model.webViews.reload(tab.key) }
     if (ChatUrls.signIn(tab.platform) != null) {
         MenuItem("Sign in to $name", Icons.AutoMirrored.Filled.Login) { dismiss(); model.startSignIn(tab) }
+        MenuItem("Switch $name account", Icons.Filled.SwitchAccount) { dismiss(); model.switchAccount(tab) }
+        MenuItem("Log out of $name", Icons.AutoMirrored.Filled.Logout) { dismiss(); model.signOut(tab.platform) }
     }
     MenuItem("Open in $name app", Icons.AutoMirrored.Filled.OpenInNew) { dismiss(); openInApp(context, tab.watchUrl, onOpenUrl) }
     MenuItem("Open chat in browser", Icons.Filled.Language) { dismiss(); onOpenUrl(tab.chatUrl) }

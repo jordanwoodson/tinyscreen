@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.net.isDestinyHost
 import io.github.jordanwoodson.tinyscreen.web.createWebView
 import kotlinx.coroutines.launch
@@ -49,6 +52,7 @@ fun LoginScreen(onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
 
     var rendererLost by remember { mutableStateOf(false) }
     if (rendererLost) {
@@ -102,15 +106,37 @@ fun LoginScreen(onDone: () -> Unit) {
     // Back steps back through the sign-in pages (a provider's page, then destiny.gg's) before leaving
     BackHandler { if (webView.canGoBack()) webView.goBack() else onDone() }
 
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset saved logins?") },
+            text = { Text("Clears saved Google, Discord, Twitch and other browser cookies so you can pick a different account. Platform chat logins will also be signed out.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    loading = true
+                    status = null
+                    WebViewCookieJar.clearAll {
+                        webView.post { webView.loadUrl("https://www.destiny.gg/login") }
+                    }
+                }) { Text("Reset") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Log in to destiny.gg") },
                 navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Close") } },
+                actions = {
+                    TextButton(onClick = { confirmReset = true }) { Text("Reset logins") }
+                },
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (loading || status != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             status?.let {
                 Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(8.dp))

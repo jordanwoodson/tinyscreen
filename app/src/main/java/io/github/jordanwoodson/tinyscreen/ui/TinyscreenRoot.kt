@@ -11,35 +11,32 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -52,6 +49,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilledTonalButton
@@ -93,12 +91,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
@@ -110,8 +103,11 @@ import io.github.jordanwoodson.tinyscreen.MainActivity
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatBar
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatBarItem
+import io.github.jordanwoodson.tinyscreen.chat.platform.DggHeaderActions
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatPager
+import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatViewModel
 import io.github.jordanwoodson.tinyscreen.chat.ui.ChatHost
+import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.player.VideoPlayer
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
@@ -141,12 +137,17 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
     TinyscreenTheme(dynamicColor = settings.dynamicColor, pureBlack = settings.pureBlack) {
         val vm: BigscreenViewModel = viewModel()
         val webEmbed: WebEmbedHolder = viewModel()
+        val platformChat: PlatformChatViewModel = viewModel()
         val inPip by activity.inPip
         val shape by activity.windowShape
         val fullscreen by activity.isFullscreen
+        val me by graph.chat.me.collectAsState()
+        val scope = rememberCoroutineScope()
         // Settings, Login and Whispers cover the main screen instead of replacing it, so the stream
         // keeps playing and chat keeps its place, scroll and open sheets
         var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
+        var confirmLogout by rememberSaveable { mutableStateOf(false) }
+        var confirmSwitchAccount by rememberSaveable { mutableStateOf(false) }
         val snackbar = remember { SnackbarHostState() }
         // Every link the app opens goes through here. A bigscreen link without an embed means Destiny's
         // own stream; handing it to the browser could just bring it back to Tinyscreen.
@@ -188,6 +189,64 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
             }
         }
 
+        if (confirmLogout && !inPip) {
+            AlertDialog(
+                onDismissRequest = { confirmLogout = false },
+                title = { Text("Log out of destiny.gg?") },
+                text = { Text("You can keep reading chat. To write, whisper or vote you'll need to log in again.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmLogout = false
+                        graph.chat.logout {
+                            scope.launch { snackbar.showSnackbar("Logged out of destiny.gg") }
+                        }
+                    }) { Text("Log out") }
+                },
+                dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
+            )
+        }
+        if (confirmSwitchAccount && !inPip) {
+            var clearOauth by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { confirmSwitchAccount = false },
+                title = { Text("Switch destiny.gg account?") },
+                text = {
+                    Column {
+                        Text("You'll be signed out of ${me?.nick ?: "your account"} and taken to the login page.")
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .toggleable(value = clearOauth, role = Role.Checkbox, onValueChange = { clearOauth = it }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = clearOauth, onCheckedChange = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Reset saved OAuth logins", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Also clears Google, Discord, Twitch and other cookies if the site auto-signs into the same account.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmSwitchAccount = false
+                        val resetAll = clearOauth
+                        graph.chat.logout(clearThirdPartyCookies = resetAll) {
+                            if (resetAll) platformChat.webViews.reloadAll()
+                            overlay = Overlay.Login
+                        }
+                    }) { Text("Switch account") }
+                },
+                dismissButton = { TextButton(onClick = { confirmSwitchAccount = false }) { Text("Cancel") } },
+            )
+        }
+
         // Scaffold used to provide these; it can't host the movable stream and chat slots
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalPanelsVisible provides (overlay == null && !inPip)) {
@@ -205,6 +264,8 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                     openUrl = openUrl,
                     onSettings = { overlay = Overlay.Settings },
                     onLogin = { overlay = Overlay.Login },
+                    onSwitchAccount = { confirmSwitchAccount = true },
+                    onLogout = { confirmLogout = true },
                     onWhispers = { overlay = Overlay.Whispers },
                 )
                 // The screen being closed stays up while it fades out
@@ -226,7 +287,22 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                             Overlay.Settings -> {
                                 BackHandler(enabled = open) { overlay = null }
                                 val metered by graph.network.metered.collectAsState()
-                                SettingsScreen(settings, metered, onChange = { graph.settings.launchUpdate(graph.scope, it) }, onBack = { overlay = null })
+                                SettingsScreen(
+                                    settings = settings,
+                                    metered = metered,
+                                    nick = me?.nick,
+                                    onChange = { graph.settings.launchUpdate(graph.scope, it) },
+                                    onLogin = { overlay = Overlay.Login },
+                                    onSwitchAccount = { confirmSwitchAccount = true },
+                                    onLogout = { confirmLogout = true },
+                                    onClearPlatformLogins = {
+                                        WebViewCookieJar.clearAllPlatforms {
+                                            platformChat.webViews.reloadAll()
+                                            scope.launch { snackbar.showSnackbar("Signed out of platform chats") }
+                                        }
+                                    },
+                                    onBack = { overlay = null },
+                                )
                             }
                             // Handles Back itself, to go back a page first
                             Overlay.Login -> io.github.jordanwoodson.tinyscreen.auth.LoginScreen(onDone = { overlay = null })
@@ -255,6 +331,7 @@ private fun Modifier.composedButHidden(): Modifier = layout { measurable, constr
     layout(0, 0) {}
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MainScreen(
     vm: BigscreenViewModel,
@@ -271,6 +348,8 @@ private fun MainScreen(
     openUrl: (String) -> Unit,
     onSettings: () -> Unit,
     onLogin: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onLogout: () -> Unit,
     onWhispers: () -> Unit,
 ) {
     val graph = (activity.application as TinyscreenApp).graph
@@ -278,11 +357,13 @@ private fun MainScreen(
     val scope = rememberCoroutineScope()
     val me by graph.chat.me.collectAsState()
     val unread by graph.chat.unreadWhispers.collectAsState()
+    val watchingOnly by graph.chat.watchingOnly.collectAsState()
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
-    var confirmLogout by rememberSaveable { mutableStateOf(false) }
     var cinema by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
+    val showUsersState = remember { mutableIntStateOf(0) }
+    var emoteTrayOpen by remember { mutableStateOf(false) }
     val layout = shape.layout(chatBeside = settings.unfoldedChatBeside)
 
     val playback by vm.playback.collectAsState()
@@ -330,6 +411,8 @@ private fun MainScreen(
                 onOpenUrl = { currentOpenUrl(it) },
                 onLogin = { currentOnLogin() },
                 onWhispers = { currentOnWhispers() },
+                showUsersRequest = showUsersState.intValue,
+                onEmoteTrayChanged = { emoteTrayOpen = it },
                 modifier = modifier,
             )
         }
@@ -366,17 +449,19 @@ private fun MainScreen(
             dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") } },
         )
     }
-    if (confirmLogout && !inPip) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out of destiny.gg?") },
-            text = { Text("You can keep reading chat. To write, whisper or vote you'll need to log in again.") },
-            confirmButton = { TextButton(onClick = { confirmLogout = false; graph.chat.logout() }) { Text("Log out") } },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
-        )
-    }
     val openMenu: () -> Unit = { scope.launch { drawer.open() } }
     val reconnect: (() -> Unit)? = if (settings.webChat) null else ({ graph.chat.reconnect() })
+    val dggHeader = DggHeaderActions(
+        nick = me?.nick,
+        unreadWhispers = unread,
+        watchingOnly = watchingOnly,
+        onWhispers = onWhispers,
+        onUsers = if (settings.webChat) null else ({ showUsersState.intValue++ }),
+        onToggleWatchingOnly = if (settings.webChat) null else ({ graph.chat.setWatchingOnly(!watchingOnly) }),
+        onLogin = onLogin,
+        onSwitchAccount = onSwitchAccount,
+        onLogout = onLogout,
+    )
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -389,7 +474,8 @@ private fun MainScreen(
                 onOpenUrl = { scope.launch { drawer.close() }; openUrl(it) },
                 onBigscreen = { scope.launch { drawer.close() }; vm.closeEmbed() },
                 onLogin = { scope.launch { drawer.close() }; onLogin() },
-                onLogout = { scope.launch { drawer.close() }; confirmLogout = true },
+                onSwitchAccount = { scope.launch { drawer.close() }; onSwitchAccount() },
+                onLogout = { scope.launch { drawer.close() }; onLogout() },
                 onWhispers = { scope.launch { drawer.close() }; onWhispers() },
                 onSettings = { scope.launch { drawer.close() }; onSettings() },
                 onHistory = { scope.launch { drawer.close() }; vm.savePosition(); historyOpen = true },
@@ -403,7 +489,7 @@ private fun MainScreen(
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     stream(Modifier.fillMaxSize(), StreamSlot(inPip = true))
                     // Chat stays loaded behind the picture-in-picture window
-                    chat(Modifier.fillMaxSize().composedButHidden(), ChatBar(openMenu, reconnect))
+                    chat(Modifier.fillMaxSize().composedButHidden(), ChatBar(openMenu, reconnect, dgg = dggHeader))
                 }
             } else if (layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside) {
                 val embeds by vm.embeds.collectAsState()
@@ -419,7 +505,7 @@ private fun MainScreen(
                     }
                     add(ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) { graph.settings.launchUpdate(graph.scope) { it.copy(chatOnLeft = !it.chatOnLeft) } })
                 }
-                val bar = ChatBar(openMenu, reconnect, items)
+                val bar = ChatBar(openMenu, reconnect, items, dgg = dggHeader)
                 UnfoldedLayout(
                     layout = layout,
                     fold = shape.fold,
@@ -454,37 +540,174 @@ private fun MainScreen(
                     onCinema = { cinema = !cinema },
                     onMenu = openMenu,
                     onReconnect = reconnect,
+                    dgg = dggHeader,
                     stream = stream,
                     chat = chat,
                 )
             } else {
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
-                    // The video sits right under the status bar, on black like the player itself. The
-                    // cover screen's camera is counted too, should it reach below the bar.
-                    Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
-                    if (chatOnly) {
-                        MiniPlayerBar(vm = vm, webEmbed = webEmbed, onExpand = { chatOnly = false })
-                    } else {
-                        stream(Modifier.fillMaxWidth().aspectRatio(16f / 9f), StreamSlot())
-                        if (!cinema) StreamControlsFor(vm, host, activity)
-                    }
-                    if (settings.showTopEmbeds) {
-                        val embeds by vm.embeds.collectAsState()
-                        val content by vm.content.collectAsState()
-                        TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = openEmbed)
-                    }
-                    val items = buildList {
-                        // Cinema Mode hides the stream details, which chat-only mode has already put away
-                        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) { cinema = !cinema })
-                        add(
-                            if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { chatOnly = false }
-                            else ChatBarItem("Chat only", Icons.AutoMirrored.Filled.Chat) { chatOnly = true },
-                        )
-                    }
-                    chat(Modifier.weight(1f).fillMaxWidth(), ChatBar(openMenu, reconnect, items))
-                }
+                PortraitLayout(
+                    vm = vm,
+                    host = host,
+                    activity = activity,
+                    webEmbed = webEmbed,
+                    settings = settings,
+                    cinema = cinema,
+                    chatOnly = chatOnly,
+                    emoteTrayOpen = emoteTrayOpen,
+                    onCinema = { cinema = !cinema },
+                    onChatOnly = { chatOnly = it },
+                    onOpenEmbed = openEmbed,
+                    onMenu = openMenu,
+                    onReconnect = reconnect,
+                    dgg = dggHeader,
+                    stream = stream,
+                    chat = chat,
+                )
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
+        }
+    }
+}
+
+private enum class PortraitPart { Stream, MiniBar, Controls, TopEmbeds, Chat }
+
+/**
+ * Phone upright layout. Uses a custom [Layout] (like [UnfoldedLayout]) so the soft keyboard or
+ * inline emote tray collapses stream details and smoothly borrows height from the video rather than
+ * squeezing chat down to zero.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortraitLayout(
+    vm: BigscreenViewModel,
+    host: HostActions,
+    activity: MainActivity,
+    webEmbed: WebEmbedHolder,
+    settings: AppSettings,
+    cinema: Boolean,
+    chatOnly: Boolean,
+    emoteTrayOpen: Boolean,
+    onCinema: () -> Unit,
+    onChatOnly: (Boolean) -> Unit,
+    onOpenEmbed: (Embed) -> Unit,
+    onMenu: () -> Unit,
+    onReconnect: (() -> Unit)?,
+    dgg: DggHeaderActions,
+    stream: @Composable (Modifier, StreamSlot) -> Unit,
+    chat: @Composable (Modifier, ChatBar) -> Unit,
+) {
+    val imeVisible = WindowInsets.isImeVisible
+    val keyboardOpen = imeVisible || emoteTrayOpen
+    val items = buildList {
+        // Cinema Mode hides the stream details, which chat-only mode has already put away
+        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
+        add(
+            if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { onChatOnly(false) }
+            else ChatBarItem("Chat only", Icons.AutoMirrored.Filled.Chat) { onChatOnly(true) },
+        )
+    }
+    val quickToggle = if (chatOnly) {
+        ChatBarItem("Show video", Icons.Filled.SmartDisplay, checked = true) { onChatOnly(false) }
+    } else {
+        ChatBarItem("Chat only", Icons.AutoMirrored.Filled.Chat, checked = false) { onChatOnly(true) }
+    }
+    val bar = ChatBar(onMenu, onReconnect, items, dgg = dgg, quickAction = quickToggle)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+    ) {
+        // The video sits right under the status bar, on black like the player itself. The
+        // cover screen's camera is counted too, should it reach below the bar.
+        Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
+        Layout(
+            content = {
+                Box(Modifier.layoutId(PortraitPart.Stream)) {
+                    stream(Modifier.fillMaxSize(), StreamSlot())
+                }
+                Box(Modifier.layoutId(PortraitPart.MiniBar)) {
+                    MiniPlayerBar(vm = vm, webEmbed = webEmbed, onExpand = { onChatOnly(false) })
+                }
+                if (!cinema) {
+                    Box(Modifier.layoutId(PortraitPart.Controls)) {
+                        StreamControlsFor(vm, host, activity, collapsible = true)
+                    }
+                }
+                if (settings.showTopEmbeds) {
+                    val embeds by vm.embeds.collectAsState()
+                    val content by vm.content.collectAsState()
+                    Box(Modifier.layoutId(PortraitPart.TopEmbeds)) {
+                        TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = onOpenEmbed)
+                    }
+                }
+                Box(Modifier.layoutId(PortraitPart.Chat)) {
+                    chat(Modifier.fillMaxSize(), bar)
+                }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val looseWidth = Constraints(minWidth = width, maxWidth = width, minHeight = 0, maxHeight = height)
+            fun part(id: PortraitPart) = measurables.firstOrNull { it.layoutId == id }
+
+            val miniMeasurable = part(PortraitPart.MiniBar)
+            val controlsMeasurable = part(PortraitPart.Controls)
+            val embedsMeasurable = part(PortraitPart.TopEmbeds)
+
+            // Measure optional strips once to know their exact heights before dividing space
+            val miniPlaceable = miniMeasurable?.measure(looseWidth)
+            val controlsPlaceable = if (!chatOnly && !keyboardOpen) controlsMeasurable?.measure(looseWidth) else null
+            val embedsPlaceable = if (!keyboardOpen) embedsMeasurable?.measure(looseWidth) else null
+
+            val minChatPx = when {
+                imeVisible && emoteTrayOpen -> 360.dp.roundToPx()
+                keyboardOpen -> 320.dp.roundToPx()
+                else -> 220.dp.roundToPx()
+            }
+            val arrangement = computePortraitLayout(
+                width = width,
+                height = height,
+                chatOnly = chatOnly,
+                keyboardOpen = keyboardOpen,
+                controlsHeight = controlsPlaceable?.height ?: 0,
+                topEmbedsHeight = embedsPlaceable?.height ?: 0,
+                miniBarHeight = miniPlaceable?.height ?: 0,
+                minChatHeight = minChatPx,
+                minVideoHeight = 96.dp.roundToPx(),
+                minChatWithMiniBar = 200.dp.roundToPx(),
+            )
+
+            // Stream stays composed even when collapsed to 0 height so playback never reloads
+            val streamMeasurable = part(PortraitPart.Stream)!!
+            val streamPlaceable = if (arrangement.videoHeight > 0) {
+                streamMeasurable.measure(Constraints.fixed(width, arrangement.videoHeight))
+            } else {
+                streamMeasurable.measure(Constraints.fixed(0, 0))
+            }
+            val chatPlaceable = part(PortraitPart.Chat)!!.measure(Constraints.fixed(width, arrangement.chatHeight))
+
+            layout(width, height) {
+                var y = 0
+                if (arrangement.videoHeight > 0) {
+                    streamPlaceable.place(0, y)
+                    y += arrangement.videoHeight
+                }
+                if (arrangement.showMiniBar && miniPlaceable != null) {
+                    miniPlaceable.place(0, y)
+                    y += miniPlaceable.height
+                }
+                if (arrangement.showControls && controlsPlaceable != null) {
+                    controlsPlaceable.place(0, y)
+                    y += controlsPlaceable.height
+                }
+                if (arrangement.showTopEmbeds && embedsPlaceable != null) {
+                    embedsPlaceable.place(0, y)
+                    y += embedsPlaceable.height
+                }
+                chatPlaceable.place(0, y)
+            }
         }
     }
 }
@@ -502,6 +725,8 @@ private fun ChatSlot(
     onOpenUrl: (String) -> Unit,
     onLogin: () -> Unit,
     onWhispers: () -> Unit,
+    showUsersRequest: Int,
+    onEmoteTrayChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
@@ -513,13 +738,21 @@ private fun ChatSlot(
             onOpenUrl = onOpenUrl,
             onLogin = onLogin,
             onWhispers = onWhispers,
+            showUsersRequest = showUsersRequest,
+            onEmoteTrayChanged = onEmoteTrayChanged,
             modifier = page,
         )
     }
 }
 
 @Composable
-private fun StreamControlsFor(vm: BigscreenViewModel, host: HostActions, activity: MainActivity, buttonsBelowTitle: Boolean = false) {
+private fun StreamControlsFor(
+    vm: BigscreenViewModel,
+    host: HostActions,
+    activity: MainActivity,
+    buttonsBelowTitle: Boolean = false,
+    collapsible: Boolean = false,
+) {
     val content by vm.content.collectAsState()
     val playback by vm.playback.collectAsState()
     val graph = (activity.application as TinyscreenApp).graph
@@ -540,6 +773,7 @@ private fun StreamControlsFor(vm: BigscreenViewModel, host: HostActions, activit
         onTogglePlayer = vm::togglePlayerType,
         onReload = vm::reload,
         buttonsBelowTitle = buttonsBelowTitle,
+        collapsible = collapsible,
     )
 }
 
@@ -684,6 +918,7 @@ private fun MiniPlayerBar(vm: BigscreenViewModel, webEmbed: WebEmbedHolder, onEx
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LandscapeLayout(
     vm: BigscreenViewModel,
@@ -693,6 +928,7 @@ private fun LandscapeLayout(
     onCinema: () -> Unit,
     onMenu: () -> Unit,
     onReconnect: (() -> Unit)?,
+    dgg: DggHeaderActions,
     stream: @Composable (Modifier, StreamSlot) -> Unit,
     chat: @Composable (Modifier, ChatBar) -> Unit,
     modifier: Modifier = Modifier,
@@ -712,6 +948,7 @@ private fun LandscapeLayout(
     }
     // Stream controls only fit under the video on tall screens
     val tall = LocalConfiguration.current.screenHeightDp > 560
+    val imeVisible = WindowInsets.isImeVisible
     val bar = ChatBar(
         onMenu = onMenu,
         onReconnect = onReconnect,
@@ -721,6 +958,9 @@ private fun LandscapeLayout(
             add(ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) { graph.settings.launchUpdate(graph.scope) { it.copy(chatOnLeft = !it.chatOnLeft) } })
             add(ChatBarItem("Hide chat", Icons.Filled.Close, onClick = toggleChat))
         },
+        dgg = dgg,
+        // On a phone sideways with the keyboard up, reclaiming the tab strip keeps messages visible
+        hideStrip = imeVisible && !tall,
     )
 
     Box(modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
@@ -744,8 +984,13 @@ private fun LandscapeLayout(
                         onStep = { resizeBy(it); saveWidth() },
                         modifier = Modifier.layoutId(LandscapePart.Handle),
                     )
-                    Column(Modifier.layoutId(LandscapePart.Chat).background(MaterialTheme.colorScheme.background).imePadding()) {
-                        if (settings.showTopEmbeds) {
+                    Column(
+                        Modifier
+                            .layoutId(LandscapePart.Chat)
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)),
+                    ) {
+                        if (settings.showTopEmbeds && !imeVisible) {
                             val embeds by vm.embeds.collectAsState()
                             val content by vm.content.collectAsState()
                             TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = { vm.setEmbed(it) })

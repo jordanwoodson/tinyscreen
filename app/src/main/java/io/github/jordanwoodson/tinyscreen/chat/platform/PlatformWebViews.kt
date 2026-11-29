@@ -25,6 +25,7 @@ import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.get
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.long
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.string
@@ -113,6 +114,21 @@ class PlatformChatViewModel(app: Application) : AndroidViewModel(app) {
         _signIn.value = SignInRequest(tab.platform, start, tab.watchUrl)
     }
 
+    /** Clears that platform's cookies and reloads its chat tabs. */
+    fun signOut(platform: String) {
+        WebViewCookieJar.clearPlatform(platform) {
+            webViews.reloadPlatform(platform)
+        }
+    }
+
+    /** Signs out of a platform and immediately opens its sign-in page for a different account. */
+    fun switchAccount(tab: ChatTab.Platform) {
+        WebViewCookieJar.clearPlatform(tab.platform) {
+            webViews.reloadPlatform(tab.platform)
+            startSignIn(tab)
+        }
+    }
+
     /** Back from the sign-in page: that platform's chats reload to pick up the new session. */
     fun finishSignIn() {
         val request = _signIn.value ?: return
@@ -178,6 +194,10 @@ class PlatformWebViews(private val app: Context) {
 
     fun reloadPlatform(platform: String) {
         kept.values.filter { it.tab.platform == platform }.forEach { it.view.loadUrl(it.tab.chatUrl) }
+    }
+
+    fun reloadAll() {
+        kept.values.forEach { it.view.loadUrl(it.tab.chatUrl) }
     }
 
     /** Resumed while the tab is on screen, paused otherwise so hidden chats don't keep rendering. */

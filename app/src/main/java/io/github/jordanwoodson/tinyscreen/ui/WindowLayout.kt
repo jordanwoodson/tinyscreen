@@ -101,6 +101,84 @@ fun clearOfCutouts(pane: IntRect, cutouts: List<IntRect>): EdgeInsets {
 }
 
 /**
+ * Pixel heights for portrait's stacked panes, keeping chat visible even over a tall keyboard.
+ * All arguments and returned heights are in pixels.
+ */
+data class PortraitArrangement(
+    val videoHeight: Int,
+    val showMiniBar: Boolean,
+    val showControls: Boolean,
+    val showTopEmbeds: Boolean,
+    val chatHeight: Int,
+)
+
+fun computePortraitLayout(
+    width: Int,
+    height: Int,
+    chatOnly: Boolean,
+    keyboardOpen: Boolean,
+    controlsHeight: Int,
+    topEmbedsHeight: Int,
+    miniBarHeight: Int,
+    minChatHeight: Int,
+    minVideoHeight: Int,
+    minChatWithMiniBar: Int,
+): PortraitArrangement {
+    if (height <= 0) return PortraitArrangement(0, false, false, false, 0)
+    if (chatOnly) {
+        val showMini = miniBarHeight > 0 && height - miniBarHeight >= minChatWithMiniBar
+        val miniUsed = if (showMini) miniBarHeight else 0
+        val showEmbeds = !keyboardOpen && topEmbedsHeight > 0 && height - miniUsed - topEmbedsHeight >= minChatHeight
+        val embedsUsed = if (showEmbeds) topEmbedsHeight else 0
+        return PortraitArrangement(
+            videoHeight = 0,
+            showMiniBar = showMini,
+            showControls = false,
+            showTopEmbeds = showEmbeds,
+            chatHeight = (height - miniUsed - embedsUsed).coerceAtLeast(0),
+        )
+    }
+    val idealVideo = (width * 9L / 16L).toInt().coerceAtLeast(0)
+    if (keyboardOpen) {
+        // While typing (or using the inline emote tray), collapse stream details and top embeds
+        // and let the keyboard borrow height from the video so chat never disappears.
+        val roomForVideo = (height - minChatHeight).coerceAtMost(idealVideo)
+        return if (roomForVideo >= minVideoHeight) {
+            PortraitArrangement(
+                videoHeight = roomForVideo,
+                showMiniBar = false,
+                showControls = false,
+                showTopEmbeds = false,
+                chatHeight = (height - roomForVideo).coerceAtLeast(0),
+            )
+        } else {
+            val showMini = miniBarHeight > 0 && height - miniBarHeight >= minChatWithMiniBar
+            val miniUsed = if (showMini) miniBarHeight else 0
+            PortraitArrangement(
+                videoHeight = 0,
+                showMiniBar = showMini,
+                showControls = false,
+                showTopEmbeds = false,
+                chatHeight = (height - miniUsed).coerceAtLeast(0),
+            )
+        }
+    }
+    val video = idealVideo.coerceAtMost((height - minChatHeight).coerceAtLeast(0))
+    val afterVideo = (height - video).coerceAtLeast(0)
+    val showControls = controlsHeight > 0 && afterVideo - controlsHeight >= minChatHeight
+    val afterControls = afterVideo - if (showControls) controlsHeight else 0
+    val showEmbeds = topEmbedsHeight > 0 && afterControls - topEmbedsHeight >= minChatHeight
+    val afterEmbeds = afterControls - if (showEmbeds) topEmbedsHeight else 0
+    return PortraitArrangement(
+        videoHeight = video,
+        showMiniBar = false,
+        showControls = showControls,
+        showTopEmbeds = showEmbeds,
+        chatHeight = afterEmbeds.coerceAtLeast(0),
+    )
+}
+
+/**
  * Lists and forms stop growing here and sit centred: across an unfolded screen, a row's label and
  * the switch at its other end are a hand apart.
  */

@@ -67,4 +67,13 @@ class HostChecksTest {
         WebViewCookieJar.saveFromResponse(dgg, listOf(Cookie.parse(dgg, "rememberme=ok")!!))
         assertTrue(manager.getCookie("https://www.destiny.gg").orEmpty().contains("rememberme=ok"))
     }
+
+    @Test
+    fun platformCookieTargetsCoverAllSupportedChatPlatforms() {
+        for (platform in listOf("kick", "twitch", "youtube", "rumble", "facebook")) {
+            val target = WebViewCookieJar.platformCookieTargets(platform)
+            assertTrue("expected cookie target for $platform", target != null && target.first.isNotEmpty() && target.second.isNotEmpty())
+        }
+        assertNull(WebViewCookieJar.platformCookieTargets("unknown"))
+    }
 }

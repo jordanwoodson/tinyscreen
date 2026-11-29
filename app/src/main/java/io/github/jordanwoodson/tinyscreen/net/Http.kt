@@ -1,6 +1,7 @@
 package io.github.jordanwoodson.tinyscreen.net
 
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -88,6 +89,7 @@ object WebViewCookieJar : CookieJar {
     fun cookieHeader(url: String): String? = manager.getCookie(url)
 
     fun clearAll(onDone: () -> Unit = {}) {
+        runCatching { WebStorage.getInstance().deleteAllData() }
         manager.removeAllCookies { manager.flush(); onDone() }
     }
 
@@ -96,16 +98,58 @@ object WebViewCookieJar : CookieJar {
      * every other site's, such as Kick's or Twitch's in their web chats.
      */
     fun clearDestinyGg(onDone: () -> Unit = {}) {
-        for (url in listOf("https://www.destiny.gg", "https://destiny.gg")) {
+        clearSiteCookies(
+            urls = listOf("https://www.destiny.gg", "https://destiny.gg", "https://chat.destiny.gg"),
+            domains = listOf(".destiny.gg"),
+        )
+        onDone()
+    }
+
+    /** Signs out of a single platform's web chat cookies without disturbing other sites. */
+    fun clearPlatform(platform: String, onDone: () -> Unit = {}) {
+        val (urls, domains) = platformCookieTargets(platform) ?: run {
+            onDone()
+            return
+        }
+        clearSiteCookies(urls, domains)
+        onDone()
+    }
+
+    /** Signs out of all platform chat sessions while keeping destiny.gg's session intact. */
+    fun clearAllPlatforms(onDone: () -> Unit = {}) {
+        for (platform in PLATFORM_COOKIES.keys) {
+            val (urls, domains) = PLATFORM_COOKIES.getValue(platform)
+            clearSiteCookies(urls, domains, flush = false)
+        }
+        manager.flush()
+        onDone()
+    }
+
+    private fun clearSiteCookies(urls: List<String>, domains: List<String>, flush: Boolean = true) {
+        for (url in urls) {
             val names = manager.getCookie(url).orEmpty().split(";")
                 .map { it.substringBefore('=').trim() }
                 .filter { it.isNotEmpty() }
             names.forEach { name ->
                 manager.setCookie(url, "$name=; Max-Age=0; Path=/; Secure")
-                manager.setCookie(url, "$name=; Max-Age=0; Path=/; Secure; Domain=.destiny.gg")
+                manager.setCookie(url, "$name=; Max-Age=0; Path=/")
+                domains.forEach { domain ->
+                    manager.setCookie(url, "$name=; Max-Age=0; Path=/; Secure; Domain=$domain")
+                    manager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=$domain")
+                }
             }
         }
-        manager.flush()
-        onDone()
+        if (flush) manager.flush()
     }
+
+    internal fun platformCookieTargets(platform: String): Pair<List<String>, List<String>>? =
+        PLATFORM_COOKIES[platform.lowercase()]
+
+    private val PLATFORM_COOKIES = mapOf(
+        "kick" to (listOf("https://kick.com", "https://www.kick.com", "https://id.kick.com") to listOf(".kick.com")),
+        "twitch" to (listOf("https://www.twitch.tv", "https://twitch.tv", "https://id.twitch.tv", "https://passport.twitch.tv") to listOf(".twitch.tv")),
+        "youtube" to (listOf("https://www.youtube.com", "https://m.youtube.com", "https://youtube.com", "https://accounts.google.com", "https://www.google.com") to listOf(".youtube.com", ".google.com")),
+        "rumble" to (listOf("https://rumble.com", "https://www.rumble.com", "https://auth.rumble.com") to listOf(".rumble.com")),
+        "facebook" to (listOf("https://www.facebook.com", "https://m.facebook.com", "https://facebook.com") to listOf(".facebook.com")),
+    )
 }

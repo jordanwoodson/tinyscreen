@@ -1,12 +1,18 @@
 package io.github.jordanwoodson.tinyscreen.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -19,18 +25,23 @@ import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 private data class Link(val label: String, val url: String)
@@ -72,6 +83,7 @@ fun AppDrawer(
     onOpenUrl: (String) -> Unit,
     onBigscreen: () -> Unit,
     onLogin: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
     onWhispers: () -> Unit,
     onSettings: () -> Unit,
@@ -88,13 +100,59 @@ fun AppDrawer(
             }
             item {
                 if (nick != null) {
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Filled.Person, null) },
-                        label = { Text(nick, fontWeight = FontWeight.Bold) },
-                        selected = false,
-                        onClick = { onOpenUrl("https://www.destiny.gg/profile") },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Column(Modifier.padding(top = 10.dp, bottom = 4.dp, start = 12.dp, end = 8.dp)) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button, onClickLabel = "Open destiny.gg profile") {
+                                        onOpenUrl("https://www.destiny.gg/profile")
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(nick, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("destiny.gg account", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    "Profile",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(
+                                    onClick = onSwitchAccount,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Filled.SwitchAccount, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Switch", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = onLogout,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Log out", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.Mail, null) },
                         label = { Text("Whispers") },
@@ -106,7 +164,7 @@ fun AppDrawer(
                 } else {
                     NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Filled.Login, null) },
-                        label = { Text("Log in") },
+                        label = { Text("Log in to destiny.gg") },
                         selected = false,
                         onClick = onLogin,
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -172,24 +230,13 @@ fun AppDrawer(
         }
         // Always in reach, whatever the length of the lists above
         HorizontalDivider()
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            NavigationDrawerItem(
-                icon = { Icon(Icons.Filled.Settings, null) },
-                label = { Text("Settings") },
-                selected = false,
-                onClick = onSettings,
-                modifier = Modifier.weight(1f),
-            )
-            if (nick != null) {
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
-                    label = { Text("Log out") },
-                    selected = false,
-                    onClick = onLogout,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        NavigationDrawerItem(
+            icon = { Icon(Icons.Filled.Settings, null) },
+            label = { Text("Settings") },
+            selected = false,
+            onClick = onSettings,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
     }
 }
 

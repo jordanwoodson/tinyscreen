@@ -27,9 +27,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Search
@@ -59,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -85,23 +88,26 @@ import io.github.jordanwoodson.tinyscreen.stream.Times
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+/**
+ * Docked emote tray rendered directly below the chat input bar so live chat and the message box
+ * stay visible while picking emotes.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun EmotePickerSheet(
+fun InlineEmotePanel(
     emotes: List<Emote>,
     me: ChatUser?,
     scale: Float,
     animate: Boolean,
-    /** What's in the chat box, shown here because the sheet covers it. */
-    draft: String,
     /** Prefixes of the emotes picked most recently, newest first. */
     recent: List<String>,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<Emote?>(null) }
-    // As they were when the sheet opened, so the row doesn't reshuffle under your finger while you pick
+    // Snapshot on open so the recently-used row doesn't jump under your finger while picking
     val recents = remember(emotes) {
         val byPrefix = emotes.associateBy { it.prefix }
         recent.mapNotNull { byPrefix[it] }.filter { me?.canUse(it) ?: (it.minimumSubTier == 0 && !it.twitch) }
@@ -118,43 +124,74 @@ fun EmotePickerSheet(
             Triple(tier, title, bySection.getValue(tier).sortedBy { it.prefix.lowercase() })
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                draft.ifBlank { "Tap an emote to add it to your message" },
-                maxLines = 1,
-                // The end is what you just added
-                overflow = TextOverflow.StartEllipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (draft.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f).semantics { contentDescription = if (draft.isBlank()) "Your message is empty" else "Your message: $draft" },
-            )
-            TextButton(onClick = onDismiss) { Text("Done") }
-        }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            placeholder = { Text("Search emotes") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
-        preview?.let { e ->
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                EmoteImage(e, 1.5f, animate)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(e.prefix, fontWeight = FontWeight.Bold)
-                    e.creator?.let { Text("by $it", style = MaterialTheme.typography.labelMedium) }
-                    if (e.minimumSubTier > 0) Text("Tier ${e.minimumSubTier}", style = MaterialTheme.typography.labelMedium)
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().background(scheme.surfaceContainerLow)) {
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .background(scheme.surfaceContainerHigh, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Search emotes", color = scheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
+                        cursorBrush = SolidColor(scheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, "Clear search", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Close, "Close emotes", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
+        }
+        preview?.let { e ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(scheme.surfaceContainer)
+                    .clickable { preview = null }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EmoteImage(e, 1.3f, animate)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(e.prefix, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    val meta = buildList {
+                        e.creator?.let { add("by $it") }
+                        if (e.minimumSubTier > 0) add("Tier ${e.minimumSubTier}")
+                        if (e.twitch) add("Twitch Sub")
+                    }.joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                }
+                Icon(Icons.Filled.Close, "Dismiss preview", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             }
         }
         // A lazy grid: only the emotes on screen are composed, not all ~350 at once
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(52.dp),
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.75f),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            columns = GridCells.Adaptive(50.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -179,8 +216,9 @@ fun EmotePickerSheet(
 private fun EmoteSectionTitle(title: String) {
     Text(
         title,
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
     )
 }
 

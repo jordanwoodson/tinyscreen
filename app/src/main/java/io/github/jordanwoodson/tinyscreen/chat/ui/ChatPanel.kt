@@ -1,5 +1,6 @@
 package io.github.jordanwoodson.tinyscreen.chat.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,12 +8,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,30 +35,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
-import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mail
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,12 +64,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -80,6 +86,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,9 +104,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
-/** From this width chat's buttons fit beside its input. */
-private val WIDE_CHAT = 480.dp
+/** Inserts [prefix] at the current selection with clean spacing around it. */
+internal fun insertEmoteText(value: TextFieldValue, prefix: String): TextFieldValue {
+    val text = value.text
+    val start = value.selection.min.coerceIn(0, text.length)
+    val end = value.selection.max.coerceIn(0, text.length)
+    val before = text.substring(0, start)
+    val after = text.substring(end)
+    val leadingSpace = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+    val trailingSpace = if (after.isEmpty() || !after.first().isWhitespace()) " " else ""
+    val inserted = "$leadingSpace$prefix$trailingSpace"
+    val next = before + inserted + after
+    val cursor = before.length + inserted.length
+    return TextFieldValue(next, TextRange(cursor))
+}
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NativeChat(
     settings: AppSettings,
@@ -108,6 +128,10 @@ fun NativeChat(
     onLogin: () -> Unit,
     onWhispers: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Incremented by the chat header to open the online users sheet. */
+    showUsersRequest: Int = 0,
+    /** Reports whether the docked inline emote tray is open so layouts can reserve room for chat. */
+    onEmoteTrayChanged: (Boolean) -> Unit = {},
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
     val chat = graph.chat
@@ -123,7 +147,6 @@ fun NativeChat(
     val dismissed by chat.dismissedPins.collectAsStateWithLifecycle()
     val poll by chat.poll.collectAsStateWithLifecycle()
     val events by chat.events.collectAsStateWithLifecycle()
-    val unread by chat.unreadWhispers.collectAsStateWithLifecycle()
     val status by chat.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -136,9 +159,33 @@ fun NativeChat(
     var expandedEvent by remember { mutableStateOf<PaidEvent?>(null) }
     var messageMenu by remember(me?.key) { mutableStateOf<ChatLine.User?>(null) }
 
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
+
+    val currentOnEmoteTrayChanged by rememberUpdatedState(onEmoteTrayChanged)
+    LaunchedEffect(showEmotes) { currentOnEmoteTrayChanged(showEmotes) }
+    DisposableEffect(Unit) { onDispose { currentOnEmoteTrayChanged(false) } }
+    BackHandler(enabled = showEmotes) { showEmotes = false }
+
+    // Header "Users" button triggers this without holding the users list outside NativeChat
+    var handledUsersRequest by remember { mutableIntStateOf(showUsersRequest) }
+    LaunchedEffect(showUsersRequest) {
+        if (showUsersRequest != handledUsersRequest) {
+            handledUsersRequest = showUsersRequest
+            showUsers = true
+        }
+    }
+
     LaunchedEffect(Unit) { chat.start() }
     LaunchedEffect(Unit) {
-        chat.inputRequests.collect { text -> input = TextFieldValue(text, TextRange(text.length)) }
+        chat.inputRequests.collect { text ->
+            input = TextFieldValue(text, TextRange(text.length))
+            showEmotes = false
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
     }
     LaunchedEffect(Unit) {
         chat.restoreRequests.collect { text -> if (input.text.isBlank()) input = TextFieldValue(text, TextRange(text.length)) }
@@ -200,7 +247,7 @@ fun NativeChat(
     // While scrolled up chat stops trimming, so what you're reading stays put
     LaunchedEffect(follow) { chat.setPinned(follow) }
     DisposableEffect(Unit) { onDispose { chat.setPinned(true) } }
-    LaunchedEffect(rows.firstOrNull()?.key, rows.size) {
+    LaunchedEffect(rows.firstOrNull()?.key, rows.size, imeVisible, showEmotes) {
         if (follow && rows.isNotEmpty()) listState.scrollToItem(0)
     }
     val unseen by remember {
@@ -221,54 +268,51 @@ fun NativeChat(
 
     val scheme = MaterialTheme.colorScheme
     val pin = pinned
-    // Under a full-width video on an unfolded screen chat is wide and short: its buttons go beside the
-    // input instead of taking a row of their own from the messages
     val density = LocalDensity.current
-    var wide by remember { mutableStateOf(false) }
-    val emoteAndWhisperButtons: @Composable () -> Unit = {
-        IconButton(onClick = { showEmotes = true }) { Icon(Icons.Filled.EmojiEmotions, "Emotes", tint = scheme.onSurfaceVariant) }
-        IconButton(onClick = onWhispers) {
-            BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) {
-                Icon(Icons.Filled.Mail, "Whispers", tint = scheme.onSurfaceVariant)
-            }
-        }
-    }
-    val filterAndUserButtons: @Composable () -> Unit = {
-        // A filter, drawn as one; the chip over chat says what it's doing while it's on
-        IconToggleButton(checked = watchingFocus, onCheckedChange = { chat.setWatchingOnly(it) }) {
-            Icon(
-                Icons.Filled.FilterAlt,
-                "Only show people watching the same stream",
-                tint = if (watchingFocus) scheme.primary else scheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = { showUsers = true }) { Icon(Icons.Filled.People, "Users", tint = scheme.onSurfaceVariant) }
+    var chatHeightDp by remember { mutableStateOf(600.dp) }
+    val typing = imeVisible || showEmotes
+    val tight = chatHeightDp < 240.dp
+    val focusInput: () -> Unit = {
+        showEmotes = false
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
     }
     Column(
         modifier
             .onVisibilityChanged(minFractionVisible = 0.01f) { inViewport = it }
-            .onSizeChanged { wide = it.width >= with(density) { WIDE_CHAT.roundToPx() } }
+            .onSizeChanged { chatHeightDp = with(density) { it.height.toDp() } }
             .background(scheme.surfaceContainerLowest),
     ) {
-        if (events.isNotEmpty()) EventBar(events, onClick = { expandedEvent = if (expandedEvent?.uuid == it.uuid) null else it })
-        poll?.let { PollPanel(it, onVote = chat::vote, onClose = chat::dismissPoll, fontSize = ctx.fontSize) }
-        if (pin != null && pin.uuid !in dismissed) {
-            PinnedStrip(pin.uuid, pin.nick, pin.text, me?.isModerator == true, ctx, inlineContent, actions,
+        // Keep chat messages roomy while typing, picking emotes, or when height is tight
+        if (events.isNotEmpty() && !typing && !tight) EventBar(events, onClick = { expandedEvent = if (expandedEvent?.uuid == it.uuid) null else it })
+        poll?.let {
+            val pollCap = when {
+                tight -> 84.dp
+                typing -> 110.dp
+                else -> 200.dp
+            }
+            PollPanel(it, onVote = chat::vote, onClose = chat::dismissPoll, fontSize = ctx.fontSize, maxOptionsHeight = pollCap)
+        }
+        if (pin != null && pin.uuid !in dismissed && !typing && !tight) {
+            PinnedStrip(
+                pin.uuid, pin.nick, pin.text, me?.isModerator == true, ctx, inlineContent, actions,
+                forceCompact = typing,
                 onDismiss = { chat.dismissPin(pin.uuid) },
-                onUnpin = { chat.send("/unpin") })
+                onUnpin = { chat.send("/unpin") },
+            )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 items(rows, key = { it.key }, contentType = { it.line::class }) { row ->
                     ChatLineView(row, ctx, actions, inlineContent)
                 }
             }
-            if (pin != null && pin.uuid in dismissed) {
+            if (pin != null && pin.uuid in dismissed && !tight) {
                 IconButton(onClick = { chat.showPin(pin.uuid) }, modifier = Modifier.align(Alignment.TopEnd)) {
                     Icon(Icons.Filled.PushPin, "Show pinned message", tint = scheme.onSurfaceVariant)
                 }
@@ -311,7 +355,7 @@ fun NativeChat(
                 color = scheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().background(scheme.surfaceContainer)
-                    .clickable(role = Role.Button, onClickLabel = "Reconnect") { chat.reconnect() }.padding(horizontal = 6.dp, vertical = 10.dp),
+                    .clickable(role = Role.Button, onClickLabel = "Reconnect") { chat.reconnect() }.padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
 
@@ -325,6 +369,18 @@ fun NativeChat(
             onValueChange = { input = it },
             chat = chat,
             settings = settings,
+            emotesOpen = showEmotes,
+            focusRequester = focusRequester,
+            onInputFocused = { if (showEmotes) showEmotes = false },
+            onToggleEmotes = {
+                if (showEmotes) {
+                    focusInput()
+                } else {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                    showEmotes = true
+                }
+            },
             onSend = {
                 val text = input.text
                 follow = true
@@ -332,38 +388,29 @@ fun NativeChat(
                 scope.launch { if (chat.submit(text) && input.text == text) input = TextFieldValue("") }
             },
             onLogin = onLogin,
-            before = emoteAndWhisperButtons.takeIf { wide },
-            after = filterAndUserButtons.takeIf { wide },
         )
-        if (!wide) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                emoteAndWhisperButtons()
-                Spacer(Modifier.weight(1f))
-                filterAndUserButtons()
+        if (showEmotes) {
+            val trayHeight = if (imeVisible) {
+                (chatHeightDp * 0.45f).coerceIn(120.dp, 180.dp)
+            } else {
+                (chatHeightDp * 0.46f).coerceIn(150.dp, 250.dp)
             }
+            InlineEmotePanel(
+                emotes = emotes.byPrefix.values.toList(),
+                me = me,
+                scale = 1f,
+                animate = settings.animateEmotes,
+                recent = settings.recentEmotes,
+                onPick = { prefix ->
+                    input = insertEmoteText(input, prefix)
+                    graph.settings.launchUpdate(graph.scope) { it.withRecentEmote(prefix) }
+                },
+                onDismiss = { showEmotes = false },
+                modifier = Modifier.height(trayHeight),
+            )
         }
     }
 
-    if (showEmotes) {
-        EmotePickerSheet(
-            emotes = emotes.byPrefix.values.toList(),
-            me = me,
-            scale = 1f,
-            animate = settings.animateEmotes,
-            draft = input.text,
-            recent = settings.recentEmotes,
-            onPick = { prefix ->
-                val t = input.text
-                val text = (if (t.isEmpty() || t.endsWith(" ")) t else "$t ") + prefix + " "
-                input = TextFieldValue(text, TextRange(text.length))
-                graph.settings.launchUpdate(graph.scope) { it.withRecentEmote(prefix) }
-            },
-            onDismiss = { showEmotes = false },
-        )
-    }
     if (showUsers) {
         val users by chat.users.collectAsStateWithLifecycle()
         UserListSheet(
@@ -375,6 +422,7 @@ fun NativeChat(
                 val text = "/whisper $nick ${input.text}"
                 input = TextFieldValue(text, TextRange(text.length))
                 showUsers = false
+                focusInput()
             },
             onDismiss = { showUsers = false },
         )
@@ -387,6 +435,7 @@ fun NativeChat(
             onReply = {
                 val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "${line.user.nick} "
                 input = TextFieldValue(text, TextRange(text.length))
+                focusInput()
             },
             onUser = { userSheet = line.user.nick },
             onSpotlight = { chat.spotlight(line) },
@@ -409,6 +458,7 @@ fun NativeChat(
                 val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "$nick "
                 input = TextFieldValue(text, TextRange(text.length))
                 userSheet = null
+                focusInput()
             },
             onWhisper = { chat.openWhisper(nick); userSheet = null; onWhispers() },
             onOpenEmbed = { onOpenEmbed(it); userSheet = null },
@@ -437,7 +487,7 @@ private fun NewMessagesPill(unseen: Unseen, onClick: () -> Unit, modifier: Modif
     }
     Row(
         modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 40.dp)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(20.dp))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "Scroll to the latest messages", onClick = onClick)
@@ -455,11 +505,12 @@ private fun ChatInput(
     onValueChange: (TextFieldValue) -> Unit,
     chat: ChatRepository,
     settings: AppSettings,
+    emotesOpen: Boolean,
+    focusRequester: FocusRequester,
+    onInputFocused: () -> Unit,
+    onToggleEmotes: () -> Unit,
     onSend: () -> Unit,
     onLogin: () -> Unit,
-    /** Chat's buttons, on either side of the field when chat is wide enough to hold them in one row. */
-    before: (@Composable () -> Unit)?,
-    after: (@Composable () -> Unit)?,
 ) {
     val me by chat.me.collectAsStateWithLifecycle()
     val muteEnds by chat.muteEndsAt.collectAsStateWithLifecycle()
@@ -474,56 +525,111 @@ private fun ChatInput(
     val muted = muteEnds?.let { it > now } == true
     val placeholder = when {
         me == null -> "Log in to chat"
-        muted -> "Sorry, ${me!!.nick}, you are muted. You can chat again ${ChatRepository.inDuration(muteEnds!! - now)}."
-        else -> "Write something ${me!!.nick} ..."
+        muted -> "Muted — chat again ${ChatRepository.inDuration(muteEnds!! - now)}"
+        else -> "Message as ${me!!.nick}…"
     }
     val subLocked = subOnly > 0 && me?.isPrivileged != true && (me?.subTier ?: 0) < subOnly
-    val container = MaterialTheme.colorScheme.surfaceContainer
-    val inline = before != null || after != null
+    val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(start = if (inline) 4.dp else 6.dp, end = if (inline) 4.dp else 6.dp, top = 4.dp, bottom = if (inline) 4.dp else 0.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        before?.invoke()
-        TextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
-            leadingIcon = if (subLocked) {
-                { Icon(Icons.Filled.Lock, "Subscriber-only mode", tint = Color(0xFFFFC531)) }
-            } else {
-                null
-            },
-            // No auto-capitals: a lowercase emote (monkaS, catJAM) as the first word would stop being an emote
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Send),
-            // Signed out, sending keeps the text for after you sign in and opens the login
-            keyboardActions = KeyboardActions(onSend = { if (value.text.isBlank() && me == null) onLogin() else onSend() }),
-            suffix = if (value.text.length > 400) {
-                { Text("${value.text.length}/512", fontSize = 11.sp, color = if (value.text.length > 512) ChatColors.Error else MaterialTheme.colorScheme.onSurfaceVariant) }
-            } else {
-                null
-            },
-            maxLines = 5,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = ChatColors.Bright, fontSize = (14 * settings.chatFontScale).sp),
-            shape = RoundedCornerShape(10.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = container,
-                unfocusedContainerColor = container,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 140.dp),
-        )
-        if (me == null) {
-            // Signed out, the way forward is logging in; anything typed is kept for afterwards
-            TextButton(onClick = { if (value.text.isBlank()) onLogin() else onSend() }) { Text("Log in") }
-        } else {
-            val ready = value.text.isNotBlank()
-            IconButton(onClick = onSend, enabled = ready) {
-                Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (ready) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp, max = 112.dp)
+                .background(scheme.surfaceContainerHigh, RoundedCornerShape(20.dp))
+                .padding(start = 2.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onToggleEmotes,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    if (emotesOpen) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions,
+                    if (emotesOpen) "Show keyboard" else "Emotes",
+                    tint = if (emotesOpen) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (subLocked) {
+                Icon(
+                    Icons.Filled.Lock,
+                    "Subscriber-only mode",
+                    tint = Color(0xFFFFC531),
+                    modifier = Modifier.padding(end = 6.dp).size(16.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.text.isEmpty()) {
+                    Text(
+                        placeholder,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 14.sp,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    // No auto-capitals: a lowercase emote (monkaS, catJAM) as the first word would stop being an emote
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Send),
+                    // Signed out, sending keeps the text for after you sign in and opens the login
+                    keyboardActions = KeyboardActions(onSend = { if (value.text.isBlank() && me == null) onLogin() else onSend() }),
+                    maxLines = 4,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = ChatColors.Bright,
+                        fontSize = (14 * settings.chatFontScale).sp,
+                    ),
+                    cursorBrush = SolidColor(scheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { if (it.isFocused) onInputFocused() },
+                )
+            }
+            if (value.text.length > 400) {
+                Text(
+                    "${value.text.length}/512",
+                    fontSize = 11.sp,
+                    color = if (value.text.length > 512) ChatColors.Error else scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
             }
         }
-        after?.invoke()
+        Spacer(Modifier.width(4.dp))
+        if (me == null) {
+            // Signed out, the way forward is logging in; anything typed is kept for afterwards
+            TextButton(
+                onClick = { if (value.text.isBlank()) onLogin() else onSend() },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(38.dp),
+            ) { Text("Log in") }
+        } else {
+            val ready = value.text.isNotBlank()
+            IconButton(
+                onClick = onSend,
+                enabled = ready,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Send,
+                    "Send",
+                    tint = if (ready) scheme.primary else LocalContentColor.current.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 
@@ -561,15 +667,14 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
     }
     if (suggestions.isEmpty() || (suggestions.size == 1 && suggestions[0] == word)) return
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         suggestions.forEach { s ->
             val emote = emotes.byPrefix[s]
             Row(
-                // The chip stays compact; the space around it still counts as its touch target
-                Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button) {
+                Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button) {
                     val replaced = text.substring(0, start) + s + " " + text.substring(caret)
                     val pos = start + s.length + 1
                     onPick(TextFieldValue(replaced, TextRange(pos)))
@@ -636,12 +741,14 @@ private fun PinnedStrip(
     ctx: LineContext,
     inline: Map<String, androidx.compose.foundation.text.InlineTextContent>,
     actions: LineActions,
+    forceCompact: Boolean = false,
     onDismiss: () -> Unit,
     onUnpin: () -> Unit,
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
     val segments = remember(text) { graph.chat.formatter.format(text, null).segments }
-    var expanded by rememberSaveable(uuid) { mutableStateOf(false) }
+    var expandedState by rememberSaveable(uuid) { mutableStateOf(false) }
+    val expanded = expandedState && !forceCompact
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 8.dp),
@@ -658,12 +765,14 @@ private fun PinnedStrip(
                 TextButton(onClick = onUnpin) { Text("Unpin for everyone", color = ChatColors.Error) }
             }
         }
-        IconButton(onClick = { expanded = !expanded }) {
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                if (expanded) "Collapse pinned message" else "Show the whole pinned message",
-                tint = muted,
-            )
+        if (!forceCompact) {
+            IconButton(onClick = { expandedState = !expandedState }) {
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    if (expanded) "Collapse pinned message" else "Show the whole pinned message",
+                    tint = muted,
+                )
+            }
         }
         IconButton(onClick = onDismiss) {
             Icon(Icons.Filled.Close, "Hide pinned message", tint = muted, modifier = Modifier.size(18.dp))
@@ -690,7 +799,13 @@ private fun FilterChipOverlay(label: String, offLabel: String, onOff: () -> Unit
 }
 
 @Composable
-private fun PollPanel(poll: PollState, onVote: (Int) -> Unit, onClose: () -> Unit, fontSize: androidx.compose.ui.unit.TextUnit) {
+private fun PollPanel(
+    poll: PollState,
+    onVote: (Int) -> Unit,
+    onClose: () -> Unit,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    maxOptionsHeight: Dp = 200.dp,
+) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(poll) {
         while (!poll.ended) {
@@ -721,7 +836,7 @@ private fun PollPanel(poll: PollState, onVote: (Int) -> Unit, onClose: () -> Uni
                 Box(Modifier.fillMaxWidth(remaining).height(3.dp).background(MaterialTheme.colorScheme.primary))
             }
         }
-        Column(Modifier.padding(end = 10.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(end = 10.dp).heightIn(max = maxOptionsHeight).verticalScroll(rememberScrollState())) {
             poll.options.forEachIndexed { i, option ->
                 val votes = poll.totals.getOrElse(i) { 0 }
                 val pct = if (poll.totalVotes > 0) votes.toFloat() / poll.totalVotes else 0f
