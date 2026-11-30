@@ -42,6 +42,12 @@ jobs:
           script: |
             python3 scripts/test-playback.py
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then adb -e install -r app/build/outputs/apk/release/app-release.apk && python3 scripts/test-playback.py --public-youtube; fi
+      # Says whether the runner killed the emulator (it has disappeared mid-check without a message)
+      - name: Runner memory and kernel log
+        if: failure()
+        run: |
+          free -m
+          sudo dmesg | grep -iE 'out of memory|oom|killed process|segfault|qemu' | tail -n 40 || true
       # What the emulator showed and logged when the check failed
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

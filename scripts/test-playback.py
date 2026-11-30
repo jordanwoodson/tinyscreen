@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise the minified smoke build on an emulator. Its media fixture is entirely local."""
+"""Exercise the minified smoke build on an emulator.
+
+Its media fixture is entirely local, so the device is offline while it plays: live chat redraws
+the screen constantly, and on the software-rendered CI emulator that made the check depend on how
+busy chat was."""
 import argparse
 import os
 import re
@@ -62,6 +66,11 @@ class Device:
             if match:
                 return tuple(map(int, match.groups()))
 
+    def online(self, wanted):
+        self.run("shell", "cmd", "connectivity", "airplane-mode", "disable" if wanted else "enable")
+        wait_for(lambda: (("Active default network: none" in self.run("shell", "dumpsys", "connectivity")) != wanted) or None,
+                 "the device to go " + ("online" if wanted else "offline"))
+
     def save_failure(self, directory):
         """Keep what the device showed and logged, for the CI artifact."""
         os.makedirs(directory, exist_ok=True)
@@ -100,10 +109,14 @@ def main():
     args = parser.parse_args()
     device = Device(args.serial, APP if args.public_youtube else PKG)
     try:
+        device.online(args.public_youtube)
         check_playback(device, args.public_youtube)
     except BaseException:
         device.save_failure(args.failure_dir)
         raise
+    finally:
+        # Leave the device online, as it was found
+        subprocess.run([*device.adb, "shell", "cmd", "connectivity", "airplane-mode", "disable"], capture_output=True, timeout=35)
 
 
 def check_playback(device, public_youtube):
