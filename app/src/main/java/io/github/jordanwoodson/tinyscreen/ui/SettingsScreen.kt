@@ -305,7 +305,7 @@ fun SettingsScreen(
         toggle(SettingsPage.Notifications, "Whisper notifications", "Notify when someone whispers you while the app is in the background", settings.notifyWhispers) { v ->
             if (v) enableNotification { it.copy(notifyWhispers = true) } else onChange { it.copy(notifyWhispers = false) }
         }
-        toggle(SettingsPage.Notifications, "Highlight notifications", "Notify when you're mentioned while the app is in the background", settings.notifyHighlights) { v ->
+        toggle(SettingsPage.Notifications, "Highlight notifications", "Notify when you're mentioned while the app is in the background; custom highlight words and users only notify while chat stays connected", settings.notifyHighlights) { v ->
             if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
         }
 

@@ -660,8 +660,10 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
         }
         if (needle.length >= 1) {
             users.values.filter { it.key.startsWith(needle) }
-                .sortedByDescending { chat.lastSeen(it.key) }
-                .take(20 - out.size.coerceAtMost(20)).mapTo(out) { (if (word.startsWith("@")) "@" else "") + it.nick }
+                .map { it to chat.lastSeen(it.key) }
+                .sortedByDescending { it.second }
+                .take(20 - out.size.coerceAtMost(20))
+                .mapTo(out) { (if (word.startsWith("@")) "@" else "") + it.first.nick }
         }
         out.distinct().take(20)
     }
@@ -807,7 +809,7 @@ private fun PollPanel(
     maxOptionsHeight: Dp = 200.dp,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(poll) {
+    LaunchedEffect(poll.startMs, poll.ended) {
         while (!poll.ended) {
             delay(250)
             now = System.currentTimeMillis()

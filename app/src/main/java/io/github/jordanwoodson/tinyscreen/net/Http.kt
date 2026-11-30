@@ -46,23 +46,41 @@ object Http {
             .build()
     }
 
-    suspend fun getString(url: String, headers: Map<String, String> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpException(resp.code, url)
-                resp.body!!.string()
-            }
+    /** Client without the WebView cookie jar, for public lookups that don't need destiny.gg's session. */
+    val publicClient: OkHttpClient by lazy {
+        client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+    }
+
+    suspend fun getString(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        okClient: OkHttpClient = client,
+    ): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        okClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw HttpException(resp.code, url)
+            resp.body!!.string()
         }
+    }
+
+    suspend fun getString(
+        url: HttpUrl,
+        headers: Map<String, String> = emptyMap(),
+        okClient: OkHttpClient = client,
+    ): String = getString(url.toString(), headers, okClient)
 }
 
 class HttpException(val code: Int, url: String) : IOException("HTTP $code for $url")
 
-/** destiny.gg itself or one of its subdomains, never a lookalike such as xdestiny.gg. */
-fun isDestinyHost(host: String?): Boolean {
+/** True when [host] is [domain] itself or one of its subdomains, never a lookalike such as `x<domain>`. */
+fun isHostOrSubdomain(host: String?, domain: String): Boolean {
     val h = host?.lowercase()?.removeSuffix(".") ?: return false
-    return h == "destiny.gg" || h.endsWith(".destiny.gg")
+    val d = domain.lowercase().removeSuffix(".")
+    return h == d || h.endsWith(".$d")
 }
+
+/** destiny.gg itself or one of its subdomains, never a lookalike such as xdestiny.gg. */
+fun isDestinyHost(host: String?): Boolean = isHostOrSubdomain(host, "destiny.gg")
 
 /**
  * Shares cookies between OkHttp and WebView, so signing in through the destiny.gg login page

@@ -234,13 +234,17 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
     }
 
     /** The stored settings, read from disk: for background work that can't wait for [settings] to load. */
-    suspend fun current(): AppSettings = store.data.first().toSettings()
+    suspend fun current(): AppSettings = store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .first()
+        .toSettings()
 
     suspend fun update(block: (AppSettings) -> AppSettings) {
         try {
             store.edit { prefs ->
-                val next = block(prefs.toSettings())
-                prefs.write(next)
+                val current = prefs.toSettings()
+                val next = block(current)
+                prefs.writeDiff(current, next)
             }
         } catch (e: IOException) {
             // Losing one change beats crashing the app's scope
@@ -248,51 +252,60 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         }
     }
 
-    private fun MutablePreferences.write(s: AppSettings) {
-        this[Keys.dynamicColor] = s.dynamicColor
-        this[Keys.pureBlack] = s.pureBlack
-        this[Keys.chatOnLeft] = s.chatOnLeft
-        this[Keys.chatWidth] = s.chatWidthFraction
-        this[Keys.landscapeChatVisible] = s.landscapeChatVisible
-        remove(Keys.legacyUnfoldedChatBeside)
-        this[Keys.unfoldedChatBeside] = s.unfoldedChatBeside
-        this[Keys.unfoldedChatWidth] = s.unfoldedChatWidthFraction
-        this[Keys.showTopEmbeds] = s.showTopEmbeds
-        this[Keys.preferredPlatform] = s.preferredPlatform.name
-        remove(Keys.legacyQuality)
-        this[Keys.qualityWifi] = s.qualityWifi
-        this[Keys.qualityMobile] = s.qualityMobile
-        this[Keys.rememberQuality] = s.rememberQuality
-        this[Keys.backgroundPlayback] = s.backgroundPlayback
-        this[Keys.autoPip] = s.autoPip
-        this[Keys.lowLatency] = s.lowLatency
-        this[Keys.nativePlayer] = s.nativePlayer
-        this[Keys.adblock] = s.adblock
-        this[Keys.webChat] = s.webChat
-        this[Keys.platformChatTabs] = s.platformChatTabs
-        this[Keys.hiddenChatPlatforms] = s.hiddenChatPlatforms
-        this[Keys.otherStreamChatTab] = s.otherStreamChatTab
-        this[Keys.showTimestamps] = s.showTimestamps
-        this[Keys.hideFlairs] = s.hideFlairs
-        this[Keys.animateEmotes] = s.animateEmotes
-        this[Keys.chatFontScale] = s.chatFontScale
-        this[Keys.showRemoved] = s.showRemoved
-        this[Keys.highlightMentions] = s.highlightMentions
-        this[Keys.greentext] = s.greentext
-        this[Keys.formatEmbedLinks] = s.formatEmbedLinks
-        this[Keys.hideNsfw] = s.hideNsfw
-        this[Keys.showJoinLeave] = s.showJoinLeave
-        this[Keys.showCombos] = s.showCombos
-        this[Keys.highlightWords] = s.highlightWords
-        this[Keys.ignoredUsers] = s.ignoredUsers
-        this[Keys.taggedUsers] = s.taggedUsers
-        this[Keys.hideIgnoredMentions] = s.hideIgnoredMentions
-        this[Keys.highlightNicks] = s.highlightNicks
-        this[Keys.whispersInChat] = s.whispersInChat
-        this[Keys.notifyWhispers] = s.notifyWhispers
-        this[Keys.notifyHighlights] = s.notifyHighlights
-        this[Keys.chatLines] = s.chatLines
-        this[Keys.recentEmotes] = s.recentEmotes.joinToString(" ")
+    private fun <T> MutablePreferences.putIfChanged(key: Preferences.Key<T>, old: T, new: T) {
+        if (old != new) this[key] = new
+    }
+
+    private fun MutablePreferences.writeDiff(old: AppSettings, new: AppSettings) {
+        putIfChanged(Keys.dynamicColor, old.dynamicColor, new.dynamicColor)
+        putIfChanged(Keys.pureBlack, old.pureBlack, new.pureBlack)
+        putIfChanged(Keys.chatOnLeft, old.chatOnLeft, new.chatOnLeft)
+        putIfChanged(Keys.chatWidth, old.chatWidthFraction, new.chatWidthFraction)
+        putIfChanged(Keys.landscapeChatVisible, old.landscapeChatVisible, new.landscapeChatVisible)
+        if (Keys.legacyUnfoldedChatBeside in this) remove(Keys.legacyUnfoldedChatBeside)
+        putIfChanged(Keys.unfoldedChatBeside, old.unfoldedChatBeside, new.unfoldedChatBeside)
+        putIfChanged(Keys.unfoldedChatWidth, old.unfoldedChatWidthFraction, new.unfoldedChatWidthFraction)
+        putIfChanged(Keys.showTopEmbeds, old.showTopEmbeds, new.showTopEmbeds)
+        if (old.preferredPlatform != new.preferredPlatform) this[Keys.preferredPlatform] = new.preferredPlatform.name
+        if (Keys.legacyQuality in this) {
+            this[Keys.qualityWifi] = new.qualityWifi
+            this[Keys.qualityMobile] = new.qualityMobile
+            remove(Keys.legacyQuality)
+        } else {
+            putIfChanged(Keys.qualityWifi, old.qualityWifi, new.qualityWifi)
+            putIfChanged(Keys.qualityMobile, old.qualityMobile, new.qualityMobile)
+        }
+        putIfChanged(Keys.rememberQuality, old.rememberQuality, new.rememberQuality)
+        putIfChanged(Keys.backgroundPlayback, old.backgroundPlayback, new.backgroundPlayback)
+        putIfChanged(Keys.autoPip, old.autoPip, new.autoPip)
+        putIfChanged(Keys.lowLatency, old.lowLatency, new.lowLatency)
+        putIfChanged(Keys.nativePlayer, old.nativePlayer, new.nativePlayer)
+        putIfChanged(Keys.adblock, old.adblock, new.adblock)
+        putIfChanged(Keys.webChat, old.webChat, new.webChat)
+        putIfChanged(Keys.platformChatTabs, old.platformChatTabs, new.platformChatTabs)
+        putIfChanged(Keys.hiddenChatPlatforms, old.hiddenChatPlatforms, new.hiddenChatPlatforms)
+        putIfChanged(Keys.otherStreamChatTab, old.otherStreamChatTab, new.otherStreamChatTab)
+        putIfChanged(Keys.showTimestamps, old.showTimestamps, new.showTimestamps)
+        putIfChanged(Keys.hideFlairs, old.hideFlairs, new.hideFlairs)
+        putIfChanged(Keys.animateEmotes, old.animateEmotes, new.animateEmotes)
+        putIfChanged(Keys.chatFontScale, old.chatFontScale, new.chatFontScale)
+        putIfChanged(Keys.showRemoved, old.showRemoved, new.showRemoved)
+        putIfChanged(Keys.highlightMentions, old.highlightMentions, new.highlightMentions)
+        putIfChanged(Keys.greentext, old.greentext, new.greentext)
+        putIfChanged(Keys.formatEmbedLinks, old.formatEmbedLinks, new.formatEmbedLinks)
+        putIfChanged(Keys.hideNsfw, old.hideNsfw, new.hideNsfw)
+        putIfChanged(Keys.showJoinLeave, old.showJoinLeave, new.showJoinLeave)
+        putIfChanged(Keys.showCombos, old.showCombos, new.showCombos)
+        putIfChanged(Keys.highlightWords, old.highlightWords, new.highlightWords)
+        putIfChanged(Keys.ignoredUsers, old.ignoredUsers, new.ignoredUsers)
+        putIfChanged(Keys.taggedUsers, old.taggedUsers, new.taggedUsers)
+        putIfChanged(Keys.hideIgnoredMentions, old.hideIgnoredMentions, new.hideIgnoredMentions)
+        putIfChanged(Keys.highlightNicks, old.highlightNicks, new.highlightNicks)
+        putIfChanged(Keys.whispersInChat, old.whispersInChat, new.whispersInChat)
+        putIfChanged(Keys.notifyWhispers, old.notifyWhispers, new.notifyWhispers)
+        putIfChanged(Keys.notifyHighlights, old.notifyHighlights, new.notifyHighlights)
+        putIfChanged(Keys.chatLines, old.chatLines, new.chatLines)
+        if (old.recentEmotes != new.recentEmotes) this[Keys.recentEmotes] = new.recentEmotes.joinToString(" ")
     }
 
     fun launchUpdate(scope: CoroutineScope, block: (AppSettings) -> AppSettings) {

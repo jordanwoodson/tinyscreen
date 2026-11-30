@@ -54,6 +54,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 enum class ConnectionStatus { Connecting, Connected, Disconnected }
@@ -77,7 +78,7 @@ class ChatRepository(
     private val json = Http.json
     private val settings: AppSettings get() = settingsRepo.settings.value
 
-    val formatter = MessageFormatter(emotes = { assets.emotes.value }, isConnectedUser = { usersMap.containsKey(it) })
+    val formatter = MessageFormatter(emotes = { assets.emotes.value }, isConnectedUser = { _users.value.containsKey(it) })
 
     // --- Public state ---
     private val _lines = MutableStateFlow<List<ChatLine>>(emptyList())
@@ -92,7 +93,7 @@ class ChatRepository(
     private val usersMap = HashMap<String, ChatUser>()
     private val _users = MutableStateFlow<Map<String, ChatUser>>(emptyMap())
     val users: StateFlow<Map<String, ChatUser>> = _users.asStateFlow()
-    private val userSeen = HashMap<String, Long>()
+    private val userSeen = ConcurrentHashMap<String, Long>()
 
     private val _connectionCount = MutableStateFlow(0)
     val connectionCount: StateFlow<Int> = _connectionCount.asStateFlow()
@@ -163,6 +164,7 @@ class ChatRepository(
 
     val sentHistory = ArrayDeque<String>()
     private val highlighters = ArrayDeque<String>()
+    @Volatile private var recentHighlightersSnapshot: List<String> = emptyList()
     private var lastWhisperer: String? = null
 
     private val _currentEmbed = MutableStateFlow<Embed?>(null)
@@ -260,6 +262,8 @@ class ChatRepository(
             reconnectJob?.cancel()
             socket?.close(1000, null)
             socket = null
+            pendingWhispers.clear()
+            lastSendWasWhisper = false
             _status.value = ConnectionStatus.Disconnected
         }
     }
@@ -273,6 +277,8 @@ class ChatRepository(
             reconnectJob?.cancel()
             val old = socket
             socket = null
+            pendingWhispers.clear()
+            lastSendWasWhisper = false
             old?.close(1000, null)
             connect()
         }
@@ -288,6 +294,8 @@ class ChatRepository(
             // Any socket from before the network dropped is dead, even if OkHttp hasn't noticed yet
             val old = socket
             socket = null
+            pendingWhispers.clear()
+            lastSendWasWhisper = false
             old?.cancel()
             connect()
         }
@@ -334,6 +342,8 @@ class ChatRepository(
     private fun onDisconnected(webSocket: WebSocket, code: Int) {
         if (socket !== webSocket) return
         socket = null
+        pendingWhispers.clear()
+        lastSendWasWhisper = false
         _status.value = ConnectionStatus.Disconnected
         endPoll(silent = true)
         if (!wanted) return
@@ -423,7 +433,7 @@ class ChatRepository(
             "NAMES" -> {
                 usersMap.clear()
                 (o?.get("users") as? JsonArray)?.forEach { u -> (u as? JsonObject)?.let { upsert(parseUser(it), publish = false) } }
-                publishUsers()
+                _users.value = HashMap(usersMap)
                 _connectionCount.value = o?.get("connectioncount").long()?.toInt() ?: 0
                 val nick = _me.value?.nick ?: "Guest"
                 info(InfoKind.Status, "Connected as $nick. Serving ${fmt(_connectionCount.value)} connections and ${fmt(usersMap.size)} users.")
@@ -608,6 +618,7 @@ class ChatRepository(
             highlighters.remove(user.nick)
             highlighters.addFirst(user.nick)
             while (highlighters.size > 10) highlighters.removeLast()
+            recentHighlightersSnapshot = highlighters.toList()
         }
         // The same rules as the blue highlight in the list, so ignored users and links don't notify
         if (!history && settings.notifyHighlights && !filter.hidesText(line) && filter.highlights.matches(line)) {
@@ -1040,7 +1051,7 @@ class ChatRepository(
     }
 
     fun lastSeen(nickKey: String): Long = userSeen[nickKey] ?: 0
-    fun recentHighlighters(): List<String> = highlighters.toList()
+    fun recentHighlighters(): List<String> = recentHighlightersSnapshot
 
     // --- Whispers ---
 
@@ -1148,9 +1159,11 @@ class ChatRepository(
 
     /** An error right after a whisper is about the whisper: show it in the conversation, not main chat. */
     private fun whisperFailed(code: String): Boolean {
-        if (!lastSendWasWhisper) return false
-        val sent = pendingWhispers.firstOrNull()?.takeIf { now() - it.at < 15_000 } ?: return false
-        pendingWhispers.removeFirst()
+        val whisperOnly = code in WHISPER_ONLY_ERRORS
+        val whisperSend = lastSendWasWhisper && code in WHISPER_SEND_ERRORS
+        if (!whisperOnly && !whisperSend) return false
+        while (pendingWhispers.isNotEmpty() && now() - pendingWhispers.first().at >= 15_000) pendingWhispers.removeFirst()
+        val sent = pendingWhispers.removeFirstOrNull() ?: return false
         if (!sent.fromDm) return false
         markWhisper(sent, WhisperState.Failed, ERRORS[code] ?: code)
         return true
@@ -1505,6 +1518,7 @@ class ChatRepository(
         lastSendWasWhisper = false
         _muteEndsAt.value = null
         highlighters.clear()
+        recentHighlightersSnapshot = emptyList()
         prefs.edit().remove(PREF_NICK).remove("pre_login_text").apply()
         onAccountReset()
     }
@@ -1643,6 +1657,16 @@ class ChatRepository(
         private val SEND_ERRORS = setOf(
             "throttled", "duplicate", "muted", "submode", "msgtoolong", "needlogin", "nochatting", "bannedphrase",
             "invalidmsg", "msgempty", "banned", "nopermission",
+        )
+
+        /** Errors that only ever come back from a whisper (`PRIVMSG`). */
+        private val WHISPER_ONLY_ERRORS = setOf(
+            "privmsgbanned", "privmsgaccounttooyoung", "notfound",
+        )
+
+        /** Generic message errors that belong to a whisper only when it was the last frame sent. */
+        private val WHISPER_SEND_ERRORS = setOf(
+            "throttled", "duplicate", "msgtoolong", "msgempty", "invalidmsg", "bannedphrase",
         )
 
         val ERRORS = mapOf(

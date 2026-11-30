@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -198,6 +200,17 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
             // "Block ads" off plays Twitch playlists untouched
             settings.map { it.adblock }.distinctUntilChanged().collect { player.blockAds = it }
         }
+        viewModelScope.launch {
+            // Changing Preferred platform in Settings clears any session-only Change Platform pick
+            val initial = graph.settings.current().preferredPlatform
+            settings.map { it.preferredPlatform }.distinctUntilChanged()
+                .dropWhile { it != initial }
+                .drop(1)
+                .collect {
+                    _currentPlatform.value = null
+                    saved[KEY_PLATFORM] = null
+                }
+        }
     }
 
     private fun tryNextLive(embed: Embed): Boolean {
@@ -351,9 +364,6 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         val next = platforms[(platforms.indexOf(c.entry.platform) + 1) % platforms.size]
         _currentPlatform.value = next
         saved[KEY_PLATFORM] = next
-        PlatformPreference.entries.firstOrNull { it.name.equals(next, ignoreCase = true) }?.let { pref ->
-            graph.settings.launchUpdate(viewModelScope) { it.copy(preferredPlatform = pref) }
-        }
     }
 
     fun togglePlayerType() {
@@ -454,7 +464,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         private const val KEY_RESUME = "resume"
         internal fun selectLive(streams: List<StreamEntry>, current: String?, pref: PlatformPreference, failed: Set<Embed>): StreamEntry {
             val available = if (pref == PlatformPreference.Auto) streams.filter { it.liveEmbed() !in failed }.ifEmpty { streams } else streams
-            val order = if (pref == PlatformPreference.Auto) AUTO_ORDER else listOf(pref.name.lowercase(), current)
+            val fallback = if (pref == PlatformPreference.Auto) AUTO_ORDER else listOf(pref.name.lowercase())
+            val order = listOfNotNull(current) + fallback
             return order.firstNotNullOfOrNull { platform -> available.firstOrNull { it.platform == platform } } ?: available.first()
         }
 

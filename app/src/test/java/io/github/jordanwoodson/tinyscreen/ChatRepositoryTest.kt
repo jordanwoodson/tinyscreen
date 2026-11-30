@@ -144,4 +144,15 @@ class ChatRepositoryTest {
         assertEquals(300, userLines().size)
         assertEquals("more 99", userLines().last().raw)
     }
+
+    @Test
+    fun accountErrorsAreNotSwallowedAndHighlightersSnapshotIsUpdated() = runBlocking {
+        chat.receive("""ME {"id":1,"nick":"Jordan","roles":[],"features":[]}""")
+        chat.receive("""NAMES {"users":[{"nick":"Alice"},{"nick":"Jordan"}],"connectioncount":2}""")
+        assertTrue(chat.users.value.containsKey("alice"))
+        chat.receive(msg("Alice", "hey Jordan", 2_000))
+        assertEquals(listOf("Alice"), chat.recentHighlighters())
+        chat.receive("""ERR "banned"""")
+        assertTrue(chat.lines.value.any { it is ChatLine.Info && it.text.contains("You have been banned!") })
+    }
 }

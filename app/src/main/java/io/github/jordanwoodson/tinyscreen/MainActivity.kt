@@ -47,6 +47,7 @@ import io.github.jordanwoodson.tinyscreen.ui.TinyscreenRoot
 import io.github.jordanwoodson.tinyscreen.ui.WindowShape
 import io.github.jordanwoodson.tinyscreen.web.WebEmbedHolder
 import io.github.jordanwoodson.tinyscreen.web.isBigscreenLink
+import io.github.jordanwoodson.tinyscreen.web.isHttpUri
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
@@ -336,7 +337,8 @@ class MainActivity : ComponentActivity(), HostActions {
     }
 
     override fun openExternal(url: String) {
-        val uri = url.toUri()
+        val uri = url.trim().toUri()
+        if (!isHttpUri(uri)) return
         // Tinyscreen claims destiny.gg/bigscreen links itself, so Android could hand those straight
         // back to us: send them to a browser by name, or nowhere
         val browser = if (isBigscreenLink(url)) browserPackage() ?: return else null

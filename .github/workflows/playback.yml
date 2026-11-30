@@ -55,6 +55,8 @@ jobs:
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          SETTLE_SECONDS: ${{ inputs.settle_seconds || '0' }}
         with:
           api-level: 36
           # On google_apis and default the emulator froze, then exited, when the check read the screen
@@ -67,7 +69,7 @@ jobs:
           profile: pixel_7
           disable-animations: true
           script: |
-            sleep ${{ inputs.settle_seconds || '0' }}
+            sleep "$SETTLE_SECONDS"
             python3 scripts/test-playback.py
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then adb -e install -r app/build/outputs/apk/release/app-release.apk && python3 scripts/test-playback.py --public-youtube; fi
       # The emulator has frozen and exited mid-check without a message: keep what the runner knows

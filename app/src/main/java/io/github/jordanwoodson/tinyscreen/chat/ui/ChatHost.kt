@@ -24,6 +24,7 @@ import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.LinkParser
 import io.github.jordanwoodson.tinyscreen.web.createWebView
+import io.github.jordanwoodson.tinyscreen.web.isHttpUri
 
 /** Native chat by default; destiny.gg's own chat page when "Use web chat" is on. */
 @Composable
@@ -71,6 +72,7 @@ private fun WebChat(onOpenEmbed: (Embed) -> Unit, onOpenUrl: (String) -> Unit, m
     val graph = (context.applicationContext as TinyscreenApp).graph
     val sessionGen by graph.chat.sessionGeneration.collectAsState()
     val route: (Uri) -> Boolean = route@{ uri ->
+        if (!isHttpUri(uri)) return@route true
         val onDgg = isDestinyHost(uri.host)
         if (onDgg && uri.path?.startsWith("/embed/chat") == true) return@route false
         val embed = if (onDgg && uri.path?.startsWith("/bigscreen") == true) uri.fragment?.let { Embed.fromHash("#$it") } else null

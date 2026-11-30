@@ -144,22 +144,23 @@ private object SpriteSheets {
     /** Call on the main thread. */
     suspend fun load(context: Context, url: String): ImageBitmap? {
         cache.get(url)?.let { return it }
-        val pending = loading.getOrPut(url) {
-            scope.async {
-                val result = context.applicationContext.imageLoader.execute(
-                    ImageRequest.Builder(context.applicationContext).data(url).allowHardware(false)
-                        // Long strips (up to ~12k px) must not be downsampled or frames drift
-                        .maxBitmapSize(coil3.size.Size.ORIGINAL)
-                        .size(coil3.size.Size.ORIGINAL)
-                        .build(),
-                )
-                (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()?.also { cache.put(url, it) }
+        val pending = loading[url] ?: scope.async {
+            val result = context.applicationContext.imageLoader.execute(
+                ImageRequest.Builder(context.applicationContext).data(url).allowHardware(false)
+                    // Long strips (up to ~12k px) must not be downsampled or frames drift
+                    .maxBitmapSize(coil3.size.Size.ORIGINAL)
+                    .size(coil3.size.Size.ORIGINAL)
+                    .build(),
+            )
+            (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()?.also { cache.put(url, it) }
+        }.also { deferred ->
+            if (!deferred.isCompleted) {
+                loading[url] = deferred
+                deferred.invokeOnCompletion {
+                    if (loading[url] === deferred) loading.remove(url)
+                }
             }
         }
-        return try {
-            pending.await()
-        } finally {
-            if (pending.isCompleted) loading.remove(url)
-        }
+        return pending.await()
     }
 }

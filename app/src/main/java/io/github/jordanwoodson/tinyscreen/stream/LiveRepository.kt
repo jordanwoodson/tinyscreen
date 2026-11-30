@@ -87,8 +87,11 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
     fun stop() {
         started = false
         reconnectJob?.cancel()
+        reconnectJob = null
         socket?.close(1000, null)
         socket = null
+        _connected.value = false
+        canReportWatching = false
     }
 
     /** Called with the bigscreen's current content; the server tallies these into the embeds list. */
@@ -119,21 +122,27 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             .build()
         socket = Http.client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                attempts = 0
-                _connected.value = true
+                scope.launch {
+                    if (socket !== webSocket) return@launch
+                    attempts = 0
+                    _connected.value = true
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                scope.launch { handle(text) }
+                scope.launch {
+                    if (socket !== webSocket) return@launch
+                    handle(text)
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                onDisconnect(webSocket)
+                scope.launch { onDisconnect(webSocket) }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "live socket failed: ${t.message}")
-                onDisconnect(webSocket)
+                scope.launch { onDisconnect(webSocket) }
             }
         })
     }

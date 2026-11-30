@@ -25,12 +25,17 @@ import kotlinx.coroutines.launch
 class AppGraph(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings = SettingsRepository(app, scope)
-    val player by lazy { PlayerHolder(app, scope, network.online) }
-    val live by lazy { LiveRepository(app, scope) }
+    private val playerLazy = lazy { PlayerHolder(app, scope, network.online).also(::observePlayer) }
+    val player: PlayerHolder by playerLazy
+    private val liveLazy = lazy { LiveRepository(app, scope) }
+    val live: LiveRepository by liveLazy
     val network by lazy { NetworkMonitor(app) }
     val chatAssets by lazy { ChatAssets(app) }
-    val chat: ChatRepository by lazy { ChatRepository(app, scope, settings, chatAssets) { chatNotifications.clearAccount() } }
-    val chatNotifications by lazy { ChatNotifications(app, scope, settings, chat) }
+    private val chatLazy: Lazy<ChatRepository> = lazy {
+        ChatRepository(app, scope, settings, chatAssets) { chatNotifications.clearAccount() }.also(::observeChat)
+    }
+    val chat: ChatRepository by chatLazy
+    val chatNotifications: ChatNotifications by lazy { ChatNotifications(app, scope, settings, chatLazy) }
     val resolvers by lazy { buildStreamResolvers() }
 
     @Volatile var inForeground = false
@@ -44,10 +49,12 @@ class AppGraph(val app: Application) {
             override fun onStart(owner: LifecycleOwner) {
                 inForeground = true
                 idleJob?.cancel()
+                // Whisper and mention notifications, from the socket or a background check once it idles
+                chatNotifications.start()
                 if (pausedSockets) {
                     pausedSockets = false
-                    live.start()
-                    if (!settings.settings.value.webChat) chat.start()
+                    if (liveLazy.isInitialized()) liveLazy.value.start()
+                    if (chatLazy.isInitialized() && !settings.settings.value.webChat) chatLazy.value.start()
                 }
             }
 
@@ -56,31 +63,37 @@ class AppGraph(val app: Application) {
                 armIdleCheck()
             }
         })
+    }
+
+    private fun observePlayer(p: PlayerHolder) {
         // Playback that stops in the background (paused, sleep timer) starts the countdown again
         scope.launch {
-            player.isPlaying.collect { playing -> if (!playing && !inForeground && !pausedSockets) armIdleCheck() }
+            p.isPlaying.collect { playing -> if (!playing && !inForeground && !pausedSockets) armIdleCheck() }
         }
         // Streams start at the Wi-Fi or mobile quality; with "Remember my choice", a pick from the
         // player menu becomes the new default for the network it was made on.
         scope.launch {
             combine(settings.settings, network.metered) { s, metered -> if (metered) s.qualityMobile else s.qualityWifi }
                 .distinctUntilChanged()
-                .collect { player.setDefaultQuality(it) }
+                .collect { p.setDefaultQuality(it) }
         }
         scope.launch {
-            player.qualityPicks.collect { pick ->
+            p.qualityPicks.collect { pick ->
                 if (!settings.settings.value.rememberQuality) return@collect
                 val metered = network.metered.value
                 settings.update { if (metered) it.copy(qualityMobile = pick) else it.copy(qualityWifi = pick) }
             }
         }
-        // Whisper and mention notifications, from the socket or a background check once it idles
+    }
+
+    private fun observeChat(c: ChatRepository) {
         chatNotifications.start()
+        chatNotifications.observeChat(c)
         // Back online after a dead zone: reconnect chat now rather than after up to a minute of backoff
         scope.launch {
             var wasOnline = network.online.value
             network.online.collect { online ->
-                if (online && !wasOnline) chat.onNetworkRestored()
+                if (online && !wasOnline) c.onNetworkRestored()
                 wasOnline = online
             }
         }
@@ -94,10 +107,11 @@ class AppGraph(val app: Application) {
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(120_000)
-            if (!inForeground && !player.player.isPlaying) {
+            val playing = playerLazy.isInitialized() && playerLazy.value.player.isPlaying
+            if (!inForeground && !playing) {
                 pausedSockets = true
-                chat.stop()
-                live.stop()
+                if (chatLazy.isInitialized()) chatLazy.value.stop()
+                if (liveLazy.isInitialized()) liveLazy.value.stop()
             }
         }
     }

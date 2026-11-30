@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.StreamOfflineException
 import kotlinx.coroutines.CancellationException
@@ -115,7 +116,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
      * their length (`clen`), so ask for the rest of the file explicitly.
      */
     private fun boundedRange(spec: DataSpec): DataSpec {
-        if (spec.length != C.LENGTH_UNSET.toLong() || spec.uri.host?.endsWith("googlevideo.com") != true) return spec
+        if (spec.length != C.LENGTH_UNSET.toLong() || !isHostOrSubdomain(spec.uri.host, "googlevideo.com")) return spec
         val remaining = (spec.uri.getQueryParameter("clen")?.toLongOrNull() ?: return spec) - spec.position
         return if (remaining > 0) spec.subrange(0, remaining) else spec
     }

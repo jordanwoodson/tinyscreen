@@ -24,7 +24,7 @@ object LinkParser {
         val segments = uri.pathSegments.filter { it.isNotBlank() }
         // Where a VOD link starts (t=90, t=1h2m3s, start=90); channels play live
         val start = startSeconds(uri)
-        return when {
+        val embed = when {
             host == "destiny.gg" -> uri.fragment?.let { Embed.fromHash("#$it") }
             host == "youtu.be" -> segments.firstOrNull()?.let { Embed("youtube", it, start) }
             host == "youtube.com" || host.endsWith(".youtube.com") -> when {
@@ -54,6 +54,7 @@ object LinkParser {
             }
             else -> null
         }
+        return embed?.takeIf { Embed.isValidId(it.platform, it.id) }
     }
 
     /**

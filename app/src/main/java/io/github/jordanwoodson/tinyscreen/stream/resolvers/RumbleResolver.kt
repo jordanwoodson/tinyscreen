@@ -1,11 +1,11 @@
 package io.github.jordanwoodson.tinyscreen.stream.resolvers
 
-import android.net.Uri
 import androidx.media3.common.C
 import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import okhttp3.HttpUrl
 
 /** `#rumble/v5qi58n` — Rumble's embed API. A browser User-Agent trips Cloudflare, so send a plain one. */
 class RumbleResolver : StreamResolver {
@@ -14,7 +14,15 @@ class RumbleResolver : StreamResolver {
     override suspend fun resolve(embed: Embed): ResolvedStream {
         // `v5qi58n/?pub=4abcd` hashes carry a publisher; ids grow past 7 characters over time
         val id = embed.id.substringBefore('/').substringBefore('?')
-        val body = Http.getString("https://rumble.com/embedJS/u3/?request=video&ver=2&v=$id", HEADERS)
+        val apiUrl = HttpUrl.Builder()
+            .scheme("https")
+            .host("rumble.com")
+            .addPathSegments("embedJS/u3/")
+            .addQueryParameter("request", "video")
+            .addQueryParameter("ver", "2")
+            .addQueryParameter("v", id)
+            .build()
+        val body = Http.getString(apiUrl, HEADERS, okClient = Http.publicClient)
         checkNotChallenge(body)
         val json = Http.json.parseToJsonElement(body)
         if (json.obj == null) error("Rumble video not found")
@@ -50,7 +58,13 @@ class RumbleResolver : StreamResolver {
 
         /** The embed id behind a `rumble.com/v…-title.html` page, whose own id is a different one. */
         suspend fun embedIdForPage(pageUrl: String): String {
-            val body = Http.getString("https://rumble.com/api/Media/oembed.json?url=${Uri.encode(pageUrl)}", HEADERS)
+            val url = HttpUrl.Builder()
+                .scheme("https")
+                .host("rumble.com")
+                .addPathSegments("api/Media/oembed.json")
+                .addQueryParameter("url", pageUrl)
+                .build()
+            val body = Http.getString(url, HEADERS, okClient = Http.publicClient)
             checkNotChallenge(body)
             val html = Http.json.parseToJsonElement(body)["html"].string ?: error("Rumble video not found")
             return EMBED_ID.find(html)?.groupValues?.get(1) ?: error("Rumble video not found")

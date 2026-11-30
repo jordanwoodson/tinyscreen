@@ -74,7 +74,9 @@ fun LoginScreen(onDone: () -> Unit) {
             onPageFinished = { view, url ->
                 loading = false
                 val uri = Uri.parse(url)
-                if (uri.path.orEmpty().startsWith("/login")) {
+                val onDgg = isDestinyHost(uri.host)
+                val path = uri.path.orEmpty()
+                if (onDgg && path.startsWith("/login")) {
                     // Stay signed in: the site re-issues the chat session from the rememberme cookie
                     view.evaluateJavascript(
                         "document.querySelectorAll('input[type=checkbox]').forEach(function(c){" +
@@ -83,8 +85,6 @@ fun LoginScreen(onDone: () -> Unit) {
                         null,
                     )
                 }
-                val onDgg = isDestinyHost(uri.host)
-                val path = uri.path.orEmpty()
                 if (onDgg && !path.startsWith("/login") && !path.startsWith("/auth") && !path.startsWith("/register")) {
                     status = "Checking session…"
                     scope.launch {

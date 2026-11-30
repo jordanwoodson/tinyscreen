@@ -76,4 +76,15 @@ class LinkParserTest {
         assertNull(LinkParser.rumblePage("https://rumble.com/c/freshandfit"))
         assertNull(LinkParser.rumblePage("https://kick.com/v5sraaz-x.html"))
     }
+
+    @Test
+    fun rejectsTraversalAndEncodedPathSegments() {
+        assertNull(LinkParser.parse("https://kick.com/a/videos/..%2F..%2F..%2F..%2Flogout"))
+        assertNull(LinkParser.parse("https://kick.com/destiny/videos/..%2F..%2F..%2F..%2Flogout"))
+        assertNull(LinkParser.parse("https://kick.com/video/..%2F..%2Flogout"))
+        assertNull(LinkParser.parse("https://rumble.com/embed/..%2F..%2Fx"))
+        assertNull(LinkParser.parse("https://kick.com/..%2Flogout"))
+        assertEquals("https://rumble.com/embed/..%2F..%2Fx", Embed("rumble", "../../x").webEmbedUrl())
+        assertEquals("https://rumble.com/embed/v5qi58n/?pub=4abcd", Embed("rumble", "v5qi58n/?pub=4abcd").webEmbedUrl())
+    }
 }

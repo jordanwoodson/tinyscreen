@@ -30,7 +30,11 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             "kick" -> "https://player.kick.com/$e?autoplay=true"
             "facebook" -> "https://www.facebook.com/plugins/video.php?href=" +
                 Uri.encode("https://www.facebook.com/$id") + "&width=1920&height=1080"
-            "rumble" -> "https://rumble.com/embed/$id"
+            "rumble" -> {
+                val pub = RUMBLE_PUB.matchEntire(id)
+                if (pub != null) "https://rumble.com/embed/${pub.groupValues[1]}/?pub=${pub.groupValues[2]}"
+                else "https://rumble.com/embed/$e"
+            }
             "vimeo" -> "https://player.vimeo.com/video/$e"
             "angelthump" -> "https://player.angelthump.com/?channel=$e"
             else -> null
@@ -38,6 +42,13 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
     }
 
     companion object {
+        private val ID_SIMPLE = Regex("""^[\w-]{3,64}$""")
+        private val ID_TWITCH_CLIP = Regex("""^[\w-]{3,128}$""")
+        private val ID_KICK_VOD = Regex("""^(?:[\w-]{3,64}/)?[\da-fA-F-]{36}$""")
+        private val ID_KICK_CLIP = Regex("""^[\w-]{1,64}/clips/[\w-]{1,128}$""")
+        private val ID_FACEBOOK = Regex("""^[\w\d]{3,64}/videos/\d{10,20}$""")
+        private val RUMBLE_PUB = Regex("""^(\w{7,12})/\?pub=(\w{3,10})$""")
+
         // Same pattern as the bigscreen page, plus youtube-live which chat also links
         private val HASH = Regex(
             """^#(kick|kick-vod|kick-clip|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump)/""" +
@@ -45,10 +56,23 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
                 """(?:\?t=(\d+)s?)?(?:$|\?|&)""",
         )
 
+        /** Whether [id] matches the character set and shape allowed for [platform]. */
+        fun isValidId(platform: String, id: String): Boolean = when (platform) {
+            "kick-vod" -> ID_KICK_VOD.matches(id)
+            "kick-clip" -> ID_KICK_CLIP.matches(id)
+            "facebook" -> ID_FACEBOOK.matches(id)
+            "rumble" -> ID_SIMPLE.matches(id) || RUMBLE_PUB.matches(id)
+            "twitch-clip" -> ID_TWITCH_CLIP.matches(id)
+            "kick", "twitch", "twitch-vod", "youtube", "vimeo", "angelthump" -> ID_SIMPLE.matches(id)
+            else -> false
+        }
+
         fun fromHash(hash: String): Embed? {
             val m = HASH.find(hash.trim()) ?: return null
             val platform = m.groupValues[1].let { if (it == "youtube-live") "youtube" else it }
-            return Embed(platform, m.groupValues[2], m.groupValues[3].toIntOrNull())
+            val id = m.groupValues[2]
+            if (!isValidId(platform, id)) return null
+            return Embed(platform, id, m.groupValues[3].toIntOrNull())
         }
 
         fun basePlatform(platform: String): String = when (platform) {

@@ -216,6 +216,9 @@ class PlatformChatTest {
             Navigation.Open("https://example.com/a?b=c"),
             ChatUrls.navigation(yt, "https://www.youtube.com/redirect?event=live_chat&q=https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc"),
         )
+        assertEquals(Navigation.Ignore, ChatUrls.navigation(yt, "https://www.youtube.com/redirect?q=tel:123"))
+        assertEquals(Navigation.Ignore, ChatUrls.navigation(yt, "https://www.youtube.com/redirect?q=intent%3A%2F%2Ffoo%23Intent%3Bend"))
+        assertEquals(Navigation.Ignore, ChatUrls.navigation(yt, "https://www.youtube.com/redirect?q=javascript%3Aalert(1)"))
         val signIn = "https://accounts.google.com/ServiceLogin?service=youtube&continue=x"
         assertEquals(Navigation.SignIn(signIn), ChatUrls.navigation(yt, signIn))
         assertEquals(Navigation.Open("https://www.youtube.com/watch?v=abc"), ChatUrls.navigation(yt, "https://www.youtube.com/watch?v=abc"))
@@ -223,5 +226,16 @@ class PlatformChatTest {
         val twitch = ChatUrls.twitch("xqc")
         assertEquals(Navigation.Stay, ChatUrls.navigation(twitch, "https://m.twitch.tv/popout/xqc/chat"))
         assertEquals(Navigation.SignIn("https://www.twitch.tv/login?popup=true"), ChatUrls.navigation(twitch, "https://www.twitch.tv/login?popup=true"))
+    }
+
+    @Test
+    fun selectLiveHonoursSessionPlatformIncludingFacebook() {
+        val kick = StreamEntry(live = true, id = "https://abc.live-video.net/x.m3u8", platform = "kick")
+        val facebook = StreamEntry(live = true, id = "destiny/videos/1234567890123", platform = "facebook")
+        val entries = listOf(kick, facebook)
+        assertEquals(facebook, BigscreenViewModel.selectLive(entries, "facebook", PlatformPreference.Auto, emptySet()))
+        assertEquals(facebook, BigscreenViewModel.selectLive(entries, "facebook", PlatformPreference.Kick, emptySet()))
+        // Automatic failover still moves off the session platform if it fails
+        assertEquals(kick, BigscreenViewModel.selectLive(entries, "facebook", PlatformPreference.Auto, setOf(facebook.liveEmbed()!!)))
     }
 }

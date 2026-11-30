@@ -1,11 +1,17 @@
 package io.github.jordanwoodson.tinyscreen
 
 import android.webkit.CookieManager
+import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.net.isDestinyHost
+import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
+import io.github.jordanwoodson.tinyscreen.stream.resolvers.CloudflareBlockedException
+import io.github.jordanwoodson.tinyscreen.stream.resolvers.checkNotChallenge
 import io.github.jordanwoodson.tinyscreen.web.firstUrl
 import io.github.jordanwoodson.tinyscreen.web.isBigscreenLink
+import io.github.jordanwoodson.tinyscreen.web.isHttpUrl
 import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,5 +81,47 @@ class HostChecksTest {
             assertTrue("expected cookie target for $platform", target != null && target.first.isNotEmpty() && target.second.isNotEmpty())
         }
         assertNull(WebViewCookieJar.platformCookieTargets("unknown"))
+    }
+
+    @Test
+    fun hostCheckRequiresADotBoundary() {
+        assertTrue(isHostOrSubdomain("x.com", "x.com"))
+        assertTrue(isHostOrSubdomain("www.x.com", "x.com"))
+        assertFalse(isHostOrSubdomain("dropbox.com", "x.com"))
+        assertFalse(isHostOrSubdomain("netflix.com", "x.com"))
+        assertTrue(isHostOrSubdomain("usher.ttvnw.net", "ttvnw.net"))
+        assertFalse(isHostOrSubdomain("evilttvnw.net", "ttvnw.net"))
+        assertTrue(isHostOrSubdomain("rr1---sn.googlevideo.com", "googlevideo.com"))
+        assertFalse(isHostOrSubdomain("notgooglevideo.com", "googlevideo.com"))
+        assertTrue(isHostOrSubdomain("kick.com", "kick.com"))
+        assertFalse(isHostOrSubdomain("notkick.com", "kick.com"))
+    }
+
+    @Test
+    fun onlyHttpAndHttpsAreAllowedAsExternalUrls() {
+        assertTrue(isHttpUrl("https://example.com/path"))
+        assertTrue(isHttpUrl("http://example.com"))
+        assertFalse(isHttpUrl("tel:123"))
+        assertFalse(isHttpUrl("intent://kick.com#Intent;end"))
+        assertFalse(isHttpUrl("javascript:alert(1)"))
+        assertFalse(isHttpUrl("mailto:user@example.com"))
+    }
+
+    @Test
+    fun publicClientDoesNotAttachCookies() {
+        assertEquals(CookieJar.NO_COOKIES, Http.publicClient.cookieJar)
+    }
+
+    @Test
+    fun cloudflareChallengeCheckIgnoresJsonResponses() {
+        checkNotChallenge("""{"title":"Just a moment with Destiny"}""")
+        checkNotChallenge("""  [{"session_title":"Just a moment..."}]""")
+        var blocked = false
+        try {
+            checkNotChallenge("<html><title>Just a moment...</title></html>")
+        } catch (_: CloudflareBlockedException) {
+            blocked = true
+        }
+        assertTrue(blocked)
     }
 }

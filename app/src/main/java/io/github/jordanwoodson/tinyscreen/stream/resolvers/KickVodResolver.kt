@@ -5,20 +5,35 @@ import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import okhttp3.HttpUrl
 
 /** `#kick-vod/Channel/uuid` — destiny.gg resolves these itself (Cloudflare-proof); Kick's API is the fallback. */
 class KickVodResolver : StreamResolver {
     override val platforms = setOf("kick-vod")
 
     override suspend fun resolve(embed: Embed): ResolvedStream {
+        require(Embed.isValidId("kick-vod", embed.id)) { "Invalid Kick VOD id" }
         val parts = embed.id.split('/', limit = 2)
         val (channel, uuid) = if (parts.size == 2) parts[0] to parts[1] else "destiny" to parts[0]
         var title: String? = null
         val source = runCatching {
-            val body = Http.getString("https://www.destiny.gg/api/kick/vod/$channel/$uuid")
+            val dggUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host("www.destiny.gg")
+                .addPathSegments("api/kick/vod")
+                .addPathSegment(channel)
+                .addPathSegment(uuid)
+                .build()
+            val body = Http.getString(dggUrl, okClient = Http.publicClient)
             Http.json.parseToJsonElement(body)["data"]["source"].string
         }.getOrNull() ?: run {
-            val body = Http.getString("https://kick.com/api/v1/video/$uuid", KickResolver.ACCEPT_JSON)
+            val kickUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host("kick.com")
+                .addPathSegments("api/v1/video")
+                .addPathSegment(uuid)
+                .build()
+            val body = Http.getString(kickUrl, KickResolver.ACCEPT_JSON, okClient = Http.publicClient)
             checkNotChallenge(body)
             val json = Http.json.parseToJsonElement(body)
             title = json["livestream"]["session_title"].string

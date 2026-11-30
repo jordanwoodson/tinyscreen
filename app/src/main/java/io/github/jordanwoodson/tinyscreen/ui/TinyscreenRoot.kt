@@ -318,6 +318,13 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                         }
                     }
                 }
+                if (!inPip) {
+                    SnackbarHost(
+                        snackbar,
+                        Modifier.align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
+                    )
+                }
             }
         }
     }
@@ -575,7 +582,6 @@ private fun MainScreen(
                     chat = chat,
                 )
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
         }
     }
 }

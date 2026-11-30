@@ -217,9 +217,17 @@ object ChatUrls {
         }
         // YouTube wraps links in chat messages in its redirect page
         if (host == "youtube.com" && path == "/redirect") {
-            query(uri, "q")?.let { return Navigation.Open(it) }
+            query(uri, "q")?.let { q ->
+                return if (isHttpUrl(q)) Navigation.Open(q) else Navigation.Ignore
+            }
         }
         return Navigation.Open(target)
+    }
+
+    private fun isHttpUrl(url: String): Boolean {
+        val scheme = runCatching { URI(url).scheme?.lowercase() }.getOrNull()
+        if (scheme != null) return scheme == "http" || scheme == "https"
+        return url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
     }
 
     private fun siteOf(host: String): String = host.removePrefix("www.").removePrefix("m.")

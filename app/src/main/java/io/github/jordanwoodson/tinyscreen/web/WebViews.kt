@@ -222,7 +222,7 @@ class WebEmbedHolder(app: Application) : AndroidViewModel(app) {
         userAgent = Http.DESKTOP_UA,
         // The page itself is ours; any top-level navigation is a link clicked in the player
         onNavigate = { uri ->
-            onOpenUrl?.invoke(uri.toString())
+            if (isHttpUri(uri)) onOpenUrl?.invoke(uri.toString())
             true
         },
         chrome = chrome,

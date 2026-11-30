@@ -3,6 +3,7 @@ package io.github.jordanwoodson.tinyscreen.stream.resolvers
 import android.net.Uri
 import android.util.Log
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.player.AdBreakMonitor
 import io.github.jordanwoodson.tinyscreen.player.PlaylistRewriter
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
@@ -389,7 +390,7 @@ class TwitchAdFilter(private val login: String) : PlaylistRewriter {
         Twitch.variants(master).forEach { variantInfo[it.url] = it }
     }
 
-    override fun handles(uri: Uri): Boolean = uri.host?.endsWith("ttvnw.net") == true
+    override fun handles(uri: Uri): Boolean = isHostOrSubdomain(uri.host, "ttvnw.net")
 
     override fun rewrite(uri: Uri, playlist: String): String {
         if (playlist.contains("#EXT-X-STREAM-INF")) {

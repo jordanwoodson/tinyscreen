@@ -26,6 +26,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
+import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.get
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.long
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.string
@@ -226,7 +227,7 @@ class PlatformWebViews(private val app: Context) {
                 onNavigate = { uri -> uri.scheme != "http" && uri.scheme != "https" },
                 onPageFinished = { v, url ->
                     val uri = url.toUri()
-                    if (uri.host?.endsWith("kick.com") == true && uri.path == "/login") v.evaluateJavascript(KICK_OPEN_LOGIN, null)
+                    if (isHostOrSubdomain(uri.host, "kick.com") && uri.path == "/login") v.evaluateJavascript(KICK_OPEN_LOGIN, null)
                 },
                 chrome = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView, newProgress: Int) {

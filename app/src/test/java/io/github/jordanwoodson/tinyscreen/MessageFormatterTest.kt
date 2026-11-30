@@ -33,6 +33,13 @@ class MessageFormatterTest {
         assertEquals("0cc175b9c0f1b6a831c399e269772661", md5Of("a"))
     }
 
+    @Test
+    fun displayUrlStripsTrackingOnlyForMatchingDomains() {
+        assertEquals("https://x.com/u/status/123", MessageFormatter.displayUrl("https://x.com/u/status/123?s=20&t=abc"))
+        assertEquals("https://dropbox.com/status/1?dl=1", MessageFormatter.displayUrl("https://dropbox.com/status/1?dl=1"))
+        assertEquals("https://netflix.com/status/1?t=2", MessageFormatter.displayUrl("https://netflix.com/status/1?t=2"))
+    }
+
     private fun md5Of(text: String) = java.security.MessageDigest.getInstance("MD5").digest(text.toByteArray())
         .joinToString("") { "%02x".format(it) }
 }

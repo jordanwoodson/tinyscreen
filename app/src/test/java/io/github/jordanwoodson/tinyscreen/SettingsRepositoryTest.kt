@@ -1,6 +1,8 @@
 package io.github.jordanwoodson.tinyscreen
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -15,18 +17,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.IOException
+import java.lang.reflect.Modifier
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsRepositoryTest {
@@ -68,6 +75,9 @@ class SettingsRepositoryTest {
         nativePlayer = false,
         adblock = false,
         webChat = true,
+        platformChatTabs = false,
+        hiddenChatPlatforms = setOf("kick", "rumble"),
+        otherStreamChatTab = false,
         showTimestamps = true,
         hideFlairs = true,
         animateEmotes = false,
@@ -93,6 +103,13 @@ class SettingsRepositoryTest {
 
     @Test
     fun everySettingSurvivesARoundTripThroughDisk() = runBlocking {
+        val defaults = AppSettings()
+        for (field in AppSettings::class.java.declaredFields) {
+            if (Modifier.isStatic(field.modifiers) || field.isSynthetic) continue
+            field.isAccessible = true
+            assertNotEquals("custom must override default for ${field.name}", field.get(defaults), field.get(custom))
+        }
+
         val writer = newScope()
         repository(writer).update { custom }
         // A fresh store reads the file back, as on the next launch
@@ -101,6 +118,29 @@ class SettingsRepositoryTest {
         val read = withTimeout(10_000) { repository().settings.first { it != AppSettings() } }
         assertEquals(custom, read)
         assertTrue(failures.isEmpty())
+    }
+
+    @Test
+    fun updatingOneSettingWritesOnlyThatKey() = runBlocking {
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val repo = SettingsRepository(store, scope)
+
+        repo.update { it.copy(pureBlack = true) }
+
+        val storedKeys = store.data.first().asMap().keys.map { it.name }.toSet()
+        assertEquals(setOf("pure_black"), storedKeys)
+    }
+
+    @Test
+    fun currentFallsBackToDefaultsOnIoError() = runBlocking {
+        val broken = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flow { throw IOException("disk read failed") }
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                throw IOException("disk write failed")
+        }
+        val repo = SettingsRepository(broken, newScope())
+        assertEquals(AppSettings(), repo.current())
     }
 
     // Uses the app's own corruption handler. (The app's store itself can't be tested here: Robolectric

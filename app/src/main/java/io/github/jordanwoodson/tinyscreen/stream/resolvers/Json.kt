@@ -17,7 +17,9 @@ internal val JsonElement?.array: JsonArray? get() = this as? JsonArray
 class CloudflareBlockedException : Exception("Blocked by Cloudflare")
 
 internal fun checkNotChallenge(body: String) {
-    val head = body.trimStart().take(200)
+    val trimmed = body.trimStart()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return
+    val head = trimmed.take(200)
     if (head.startsWith("<!DOCTYPE", ignoreCase = true) || head.startsWith("<html", ignoreCase = true) || body.contains("Just a moment")) {
         throw CloudflareBlockedException()
     }

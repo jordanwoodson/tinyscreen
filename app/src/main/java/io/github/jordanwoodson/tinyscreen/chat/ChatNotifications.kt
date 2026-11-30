@@ -31,27 +31,35 @@ class ChatNotifications(
     private val app: Application,
     private val scope: CoroutineScope,
     private val settings: SettingsRepository,
-    private val chat: ChatRepository,
+    private val chatLazy: Lazy<ChatRepository>,
 ) {
     private val notifier by lazy { ChatNotifier(app) }
     private val prefs = app.getSharedPreferences(ChatRepository.PREFS, Context.MODE_PRIVATE)
     private val jobs get() = app.getSystemService(JobScheduler::class.java)
     /** Only used to find links in polled mentions; doesn't touch the socket's user list. */
-    private val formatter = MessageFormatter(emotes = { chat.assets.emotes.value }, isConnectedUser = { false })
+    private val formatter = MessageFormatter(
+        emotes = { if (chatLazy.isInitialized()) chatLazy.value.assets.emotes.value else EmoteSet() },
+        isConnectedUser = { false },
+    )
+    private val accountGeneration: Long get() = if (chatLazy.isInitialized()) chatLazy.value.accountGeneration else 0L
 
     @Volatile private var inForeground = false
 
     @Volatile var inPip = false
     private val away get() = !inForeground || inPip
+    private var started = false
+    private var observingChat = false
 
     @Synchronized
     private fun deliver(account: Long, alert: ChatAlert, me: String?) {
-        if (!away || account != chat.accountGeneration || prefs.getString(ChatRepository.PREF_NICK, null) != me) return
+        if (!away || account != accountGeneration || prefs.getString(ChatRepository.PREF_NICK, null) != me) return
         notifier.show(alert, me)
         remember(alert)
     }
 
     fun start() {
+        if (started) return
+        started = true
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 inForeground = true
@@ -68,6 +76,11 @@ class ChatNotifications(
                 if ((s.notifyWhispers || s.notifyHighlights) && loggedIn() && notifier.canNotify()) schedule(JOB_IDS[0], FIRST_CHECK_MS)
             }
         })
+    }
+
+    fun observeChat(chat: ChatRepository) {
+        if (observingChat) return
+        observingChat = true
         scope.launch {
             chat.alerts.collect { (account, alert) ->
                 deliver(account, alert, chat.me.value?.nick)
@@ -124,7 +137,7 @@ class ChatNotifications(
     }
 
     private suspend fun pollWhispers(s: AppSettings, me: String) {
-        val account = chat.accountGeneration
+        val account = accountGeneration
         val unread = ChatApi.unreadCount() ?: return
         if (unread == 0) return
         val since = prefs.getLong(KEY_WHISPERS_SINCE, 0)
@@ -136,7 +149,7 @@ class ChatNotifications(
     }
 
     private suspend fun pollMentions(s: AppSettings, me: String) {
-        val account = chat.accountGeneration
+        val account = accountGeneration
         val since = prefs.getLong(KEY_MENTIONS_SINCE, 0)
         val filter = ChatFilter.from(s, ChatUser(nick = me))
         val fresh = ChatApi.mentions(me, 10)

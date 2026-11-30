@@ -1,6 +1,7 @@
 package io.github.jordanwoodson.tinyscreen.chat
 
 import android.net.Uri
+import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.LinkParser
 import java.security.MessageDigest
@@ -176,9 +177,9 @@ class MessageFormatter(
             if (uri != null) {
                 val host = uri.host?.lowercase().orEmpty()
                 val drop: Set<String>? = when {
-                    (host.endsWith("x.com") || host.endsWith("twitter.com")) && uri.path?.contains("/status/") == true -> null
-                    host.endsWith("youtube.com") || host == "youtu.be" -> setOf("si", "is")
-                    host.endsWith("instagram.com") -> setOf("igsh", "igshid", "igsi", "utm_source")
+                    (isHostOrSubdomain(host, "x.com") || isHostOrSubdomain(host, "twitter.com")) && uri.path?.contains("/status/") == true -> null
+                    isHostOrSubdomain(host, "youtube.com") || host == "youtu.be" -> setOf("si", "is")
+                    isHostOrSubdomain(host, "instagram.com") -> setOf("igsh", "igshid", "igsi", "utm_source")
                     else -> emptySet()
                 }
                 shown = when {
