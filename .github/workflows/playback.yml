@@ -7,6 +7,19 @@ on:
         description: Also check playback against YouTube
         default: true
         type: boolean
+      # For finding out why the emulator misbehaves: a release always uses the defaults below
+      target:
+        description: System image (google_apis, default, aosp_atd)
+        default: google_apis
+      ram_size:
+        description: Emulator RAM
+        default: 2048M
+      cores:
+        description: Emulator CPU cores
+        default: "2"
+      settle_seconds:
+        description: Seconds to let the freshly booted system settle before the check
+        default: "0"
 
 permissions:
   contents: read
@@ -34,12 +47,14 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 36
-          target: google_apis
-          ram-size: 2048M
+          target: ${{ inputs.target || 'google_apis' }}
+          ram-size: ${{ inputs.ram_size || '2048M' }}
+          cores: ${{ inputs.cores || '2' }}
           arch: x86_64
           profile: pixel_7
           disable-animations: true
           script: |
+            sleep ${{ inputs.settle_seconds || '0' }}
             python3 scripts/test-playback.py
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then adb -e install -r app/build/outputs/apk/release/app-release.apk && python3 scripts/test-playback.py --public-youtube; fi
       # The emulator has frozen and exited mid-check without a message: keep what the runner knows
