@@ -10,6 +10,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -139,7 +148,6 @@ fun SettingsScreen(
     // Settings are grouped into pages; searching from the first page looks through all of them
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    BackHandler(enabled = page != null) { page = null }
 
     val entries = buildList {
         fun entry(page: SettingsPage, words: String, content: @Composable () -> Unit) = add(SettingsEntry(page, words, content))
@@ -311,25 +319,23 @@ fun SettingsScreen(
         toggle(SettingsPage.Look, "Pure black", "For OLED screens", settings.pureBlack) { v -> onChange { it.copy(pureBlack = v) } }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(page?.title ?: "Settings") },
-                navigationIcon = {
-                    IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                },
-            )
-        },
-    ) { padding ->
-        val current = page
-        val search = query.trim()
-        LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
-            if (current != null) {
-                val shown = entries.filter { it.page == current }
-                items(shown.size) { shown[it].content() }
-                return@LazyColumn
-            }
-            item {
+    // With the room for it (unfolded, a tablet) the pages are listed beside the one that's open
+    BoxWithConstraints {
+        val twoPane = maxWidth >= 720.dp && maxHeight >= 480.dp
+        val listWidth = (maxWidth * 0.36f).coerceIn(280.dp, 360.dp)
+        BackHandler(enabled = page != null && !twoPane) { page = null }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(if (twoPane) "Settings" else page?.title ?: "Settings") },
+                    navigationIcon = {
+                        IconButton(onClick = { if (page != null && !twoPane) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    },
+                )
+            },
+        ) { padding ->
+            val search = query.trim()
+            val searchField: @Composable () -> Unit = {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -344,31 +350,25 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-            if (search.isEmpty()) {
-                items(SettingsPage.entries.size) { index ->
-                    val p = SettingsPage.entries[index]
-                    val subtitle = if (p == SettingsPage.Account) {
-                        if (nick != null) "Signed in as $nick · Switch account or log out"
-                        else "Not signed in · Log in or manage platform chats"
-                    } else {
-                        p.summary
-                    }
-                    ListItem(
-                        leadingContent = { Icon(p.icon, null) },
-                        headlineContent = { Text(p.title) },
-                        supportingContent = { Text(subtitle) },
-                        modifier = Modifier.clickable(role = Role.Button) { page = p },
-                    )
-                }
-                item {
-                    Text(
-                        "Tinyscreen ${BuildConfig.VERSION_NAME} — an unofficial destiny.gg bigscreen client",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
+            val about: @Composable () -> Unit = {
+                Text(
+                    "Tinyscreen ${BuildConfig.VERSION_NAME} — an unofficial destiny.gg bigscreen client",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            fun summary(p: SettingsPage) = if (p == SettingsPage.Account) {
+                if (nick != null) "Signed in as $nick · Switch account or log out"
+                else "Not signed in · Log in or manage platform chats"
             } else {
+                p.summary
+            }
+            val pageEntries: LazyListScope.(SettingsPage) -> Unit = { p ->
+                val shown = entries.filter { it.page == p }
+                items(shown.size) { shown[it].content() }
+            }
+            val searchResults: LazyListScope.() -> Unit = {
                 val hits = entries.filter { it.words.contains(search, ignoreCase = true) }
                 if (hits.isEmpty()) {
                     item { Text("No settings match \"$search\".", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
@@ -379,6 +379,72 @@ fun SettingsScreen(
                         item { Header(p.title) }
                         items(inPage.size) { inPage[it].content() }
                     }
+                }
+            }
+            if (twoPane) {
+                // There's no first page to go back to here: the list is always showing
+                val open = page ?: SettingsPage.entries.first()
+                Row(Modifier.fillMaxSize().padding(padding).imePadding()) {
+                    LazyColumn(Modifier.width(listWidth).fillMaxHeight()) {
+                        item { searchField() }
+                        items(SettingsPage.entries.size) { index ->
+                            val p = SettingsPage.entries[index]
+                            val selected = search.isEmpty() && p == open
+                            val tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            ListItem(
+                                leadingContent = { Icon(p.icon, null, tint = tint) },
+                                headlineContent = { Text(p.title) },
+                                supportingContent = { Text(summary(p), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                    headlineColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    supportingColor = tint,
+                                ),
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .selectable(selected = selected, role = Role.Tab) {
+                                        page = p
+                                        query = ""
+                                    },
+                            )
+                        }
+                        item { about() }
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    // A page opens at its top, not where the last one was left
+                    val detail = remember(open, search.isEmpty()) { LazyListState() }
+                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = detail) {
+                        if (search.isEmpty()) {
+                            item { Header(open.title) }
+                            pageEntries(open)
+                        } else {
+                            searchResults()
+                        }
+                    }
+                }
+                return@Scaffold
+            }
+            val current = page
+            LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
+                if (current != null) {
+                    pageEntries(current)
+                    return@LazyColumn
+                }
+                item { searchField() }
+                if (search.isEmpty()) {
+                    items(SettingsPage.entries.size) { index ->
+                        val p = SettingsPage.entries[index]
+                        ListItem(
+                            leadingContent = { Icon(p.icon, null) },
+                            headlineContent = { Text(p.title) },
+                            supportingContent = { Text(summary(p)) },
+                            modifier = Modifier.clickable(role = Role.Button) { page = p },
+                        )
+                    }
+                    item { about() }
+                } else {
+                    searchResults()
                 }
             }
         }
