@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the minified smoke build on an emulator. Its media fixture is entirely local."""
 import argparse
+import os
 import re
 import subprocess
 import time
@@ -25,8 +26,14 @@ class Device:
 
     def nodes(self):
         path = "/data/local/tmp/tinyscreen-smoke.xml"
-        self.run("shell", "uiautomator", "dump", path)
-        return list(ET.fromstring(self.run("exec-out", "cat", path)).iter("node"))
+        # A dump fails while the screen keeps animating (live chat, emotes). Remove the last one
+        # first, or a failed dump would be read as the current screen.
+        dump = f"rm -f {path}; uiautomator dump {path} >/dev/null 2>&1; cat {path} 2>/dev/null || true"
+        for _ in range(8):
+            xml = self.run("exec-out", dump)
+            if xml.strip():
+                return list(ET.fromstring(xml).iter("node"))
+        raise RuntimeError("uiautomator could not read the screen")
 
     def labels(self):
         return [node.get("text") or node.get("content-desc") for node in self.nodes()]
@@ -55,8 +62,27 @@ class Device:
             if match:
                 return tuple(map(int, match.groups()))
 
+    def save_failure(self, directory):
+        """Keep what the device showed and logged, for the CI artifact."""
+        os.makedirs(directory, exist_ok=True)
+        captures = {
+            "screen.png": ["exec-out", "screencap", "-p"],
+            "logcat.txt": ["logcat", "-d", "-v", "threadtime"],
+            "media_session.txt": ["shell", "dumpsys", "media_session"],
+            "top.txt": ["shell", "top", "-b", "-n", "1", "-m", "25"],
+            "screen.xml": ["exec-out", "uiautomator dump /data/local/tmp/tinyscreen-failure.xml; cat /data/local/tmp/tinyscreen-failure.xml"],
+        }
+        for name, command in captures.items():
+            try:
+                with open(os.path.join(directory, name), "wb") as file:
+                    subprocess.run([*self.adb, *command], stdout=file, stderr=subprocess.STDOUT, timeout=60)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Couldn't save {name}: {error}")
+        print("Saved the device's screen and log to " + directory)
 
-def wait_for(check, description, timeout=40):
+
+# Generous: the hosted CI emulator renders in software and is several times slower than a local one.
+def wait_for(check, description, timeout=90):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = check()
@@ -70,13 +96,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-s", "--serial")
     parser.add_argument("--public-youtube", action="store_true", help="Check playback against YouTube using the installed release APK")
+    parser.add_argument("--failure-dir", default="build/playback-failure", help="Where a failed run leaves a screenshot and the device log")
     args = parser.parse_args()
     device = Device(args.serial, APP if args.public_youtube else PKG)
-    if args.public_youtube:
+    try:
+        check_playback(device, args.public_youtube)
+    except BaseException:
+        device.save_failure(args.failure_dir)
+        raise
+
+
+def check_playback(device, public_youtube):
+    if public_youtube:
         device.run("shell", "am", "force-stop", APP)
         device.open("aqz-KE-bpKQ", 30)
         title = "Big Buck Bunny"
-        started, _ = wait_for(lambda: device.media(title, "PLAYING"), "public YouTube playback", timeout=60)
+        started, _ = wait_for(lambda: device.media(title, "PLAYING"), "public YouTube playback")
         time.sleep(3)
         device.run("shell", "cmd", "media_session", "dispatch", "pause")
         paused, _ = wait_for(lambda: device.media(title, "PAUSED"), "public YouTube pause")
