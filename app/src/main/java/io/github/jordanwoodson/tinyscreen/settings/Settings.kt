@@ -68,7 +68,7 @@ data class AppSettings(
     val chatWidthFraction: Float = 0.34f,
     val landscapeChatVisible: Boolean = true,
     /** Unfolded (a foldable's inner screen, a tablet): chat down the side instead of under a full-width video. */
-    val unfoldedChatBeside: Boolean = false,
+    val unfoldedChatBeside: Boolean = true,
     /** Chat's share of the width in that side-by-side layout. */
     val unfoldedChatWidthFraction: Float = 0.36f,
     val showTopEmbeds: Boolean = true,
@@ -132,7 +132,10 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val chatOnLeft = booleanPreferencesKey("chat_on_left")
         val chatWidth = floatPreferencesKey("chat_width")
         val landscapeChatVisible = booleanPreferencesKey("landscape_chat_visible")
-        val unfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside")
+        // Older versions saved the stacked default on every settings write, even if the user
+        // never chose a layout. Give upgrades the new default and remember choices from here on.
+        val legacyUnfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside")
+        val unfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside_video")
         val unfoldedChatWidth = floatPreferencesKey("unfolded_chat_width")
         val showTopEmbeds = booleanPreferencesKey("show_top_embeds")
         val preferredPlatform = stringPreferencesKey("preferred_platform")
@@ -251,6 +254,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         this[Keys.chatOnLeft] = s.chatOnLeft
         this[Keys.chatWidth] = s.chatWidthFraction
         this[Keys.landscapeChatVisible] = s.landscapeChatVisible
+        remove(Keys.legacyUnfoldedChatBeside)
         this[Keys.unfoldedChatBeside] = s.unfoldedChatBeside
         this[Keys.unfoldedChatWidth] = s.unfoldedChatWidthFraction
         this[Keys.showTopEmbeds] = s.showTopEmbeds

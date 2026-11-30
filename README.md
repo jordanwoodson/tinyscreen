@@ -71,10 +71,10 @@ Folded (the cover screen, or any phone):
   With chat hidden, the player's controls bring back the menu and chat.
 
 Unfolded (the inner screen, or a tablet), whichever way it's held:
-- The video runs the full width of the screen. Under it, the stream's info and the top embeds (a list,
-  with each stream's title) sit beside chat, whose buttons move in next to its input.
-- **⋮ → Chat beside video** runs chat down one side instead, at a width you drag, with the info and
-  top embeds under a smaller video. **Chat under video** goes back. Cinema Mode and Swap sides work in both.
+- By default, the video plays on the left with stream info and top embeds below it. Chat fills the
+  right side. Drag the divider to adjust its width.
+- **⋮ → Chat under video** puts chat and stream info below a full-width video. **Chat beside video**
+  restores the side-by-side layout. Cinema Mode and Swap sides work in both.
 - Half open on a table, the video stands on the upper half and everything else lies on the lower one.
   Half open like a book, the video and info take one page and chat the other. Nothing straddles the hinge.
 - The player's fullscreen button gives the video the whole inner screen; Back returns.

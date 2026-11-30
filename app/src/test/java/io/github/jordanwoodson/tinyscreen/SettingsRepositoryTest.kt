@@ -1,6 +1,7 @@
 package io.github.jordanwoodson.tinyscreen
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
@@ -20,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +55,7 @@ class SettingsRepositoryTest {
         chatOnLeft = true,
         chatWidthFraction = 0.5f,
         landscapeChatVisible = false,
-        unfoldedChatBeside = true,
+        unfoldedChatBeside = false,
         unfoldedChatWidthFraction = 0.45f,
         showTopEmbeds = false,
         preferredPlatform = PlatformPreference.Twitch,
@@ -112,6 +114,17 @@ class SettingsRepositoryTest {
         val read = withTimeout(10_000) { repo.settings.first { it.pureBlack } }
         assertEquals(AppSettings().copy(pureBlack = true), read)
         assertTrue(failures.toString(), failures.isEmpty())
+    }
+
+    @Test
+    fun upgradingFromTheOldStackedDefaultPutsChatOnTheRight() = runBlocking {
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        store.edit { it[booleanPreferencesKey("unfolded_chat_beside")] = false }
+
+        val settings = SettingsRepository(store, scope).current()
+        assertTrue(settings.unfoldedChatBeside)
+        assertFalse(settings.chatOnLeft)
     }
 
     @Test
