@@ -31,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
@@ -60,6 +61,16 @@ interface HostActions {
     fun openExternal(url: String)
 }
 
+/**
+ * What the app was opened to show, until the UI picks it up. Kept across recreation: Android can
+ * rebuild the activity (a theme, font or language change) before the first UI has collected a
+ * link, and the rebuilt activity doesn't handle its intent again.
+ */
+class LaunchRequests : ViewModel() {
+    val links = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
+    val whispers = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+}
+
 class MainActivity : ComponentActivity(), HostActions {
     private val graph get() = (application as TinyscreenApp).graph
     private val webEmbed: WebEmbedHolder by viewModels()
@@ -83,11 +94,13 @@ class MainActivity : ComponentActivity(), HostActions {
     /** The hinge, while the window spans it. */
     private var foldingFeature: FoldingFeature? = null
 
+    private val launchRequests: LaunchRequests by viewModels()
+
     /** Links handed to the app (deep links, shares) waiting to be opened by the UI. */
-    val incomingLinks = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
+    val incomingLinks get() = launchRequests.links
 
     /** A whisper notification was tapped: the UI shows the Whispers screen. */
-    val openWhispers = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    val openWhispers get() = launchRequests.whispers
 
     private var videoBounds: Rect? = null
     private var lockedOrientation: Int? = null
