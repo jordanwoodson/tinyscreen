@@ -26,7 +26,7 @@ import kotlin.random.Random
 
 /**
  * Client for `wss://live.destiny.gg`, the socket that feeds bigscreen: Destiny's streams,
- * hosting, the top-embeds list, banned embeds and the latest VOD. The last value of each
+ * hosting, the top-embeds list, banned embeds, past streams and uploads. The last value of each
  * message type is cached so the UI has data before the socket connects.
  */
 class LiveRepository(context: Context, private val scope: CoroutineScope) {
@@ -48,6 +48,16 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
     private val _latestVod = MutableStateFlow<LatestVod?>(null)
     val latestVod: StateFlow<LatestVod?> = _latestVod.asStateFlow()
 
+    private val _vods = MutableStateFlow<List<LatestVod>>(emptyList())
+
+    /** Destiny's past streams, newest first. */
+    val vods: StateFlow<List<LatestVod>> = _vods.asStateFlow()
+
+    private val _videos = MutableStateFlow<List<LatestVod>>(emptyList())
+
+    /** Destiny's latest uploads, newest first. */
+    val videos: StateFlow<List<LatestVod>> = _videos.asStateFlow()
+
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
@@ -60,7 +70,7 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
 
     init {
         if (prefs.getString("cacheVersion", null) == CACHE_VERSION) {
-            listOf(T_STREAM_INFO, T_HOSTING, T_EMBEDS, T_BANNED, T_VODS).forEach { type ->
+            listOf(T_STREAM_INFO, T_HOSTING, T_EMBEDS, T_BANNED, T_VODS, T_VIDEOS).forEach { type ->
                 prefs.getString(type, null)?.let { raw -> runCatching { apply(type, json.parseToJsonElement(raw)) } }
             }
         } else {
@@ -163,7 +173,12 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             T_EMBEDS -> _embeds.value = json.decodeFromJsonElement(ListSerializer(TopEmbed.serializer()), data)
                 .sortedByDescending { it.count }
             T_BANNED -> _banned.value = json.decodeFromJsonElement(ListSerializer(BannedEmbed.serializer()), data)
-            T_VODS -> _latestVod.value = json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data).firstOrNull()
+            T_VODS -> {
+                val vods = json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data)
+                _vods.value = vods
+                _latestVod.value = vods.firstOrNull()
+            }
+            T_VIDEOS -> _videos.value = json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data)
             else -> return@runCatching false
         }
         true
@@ -188,5 +203,6 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
         const val T_EMBEDS = "dggApi:embeds"
         const val T_BANNED = "dggApi:bannedEmbeds"
         const val T_VODS = "dggApi:youtubeVods"
+        const val T_VIDEOS = "dggApi:videos"
     }
 }

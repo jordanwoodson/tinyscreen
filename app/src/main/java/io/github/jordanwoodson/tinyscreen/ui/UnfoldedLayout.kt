@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -54,9 +55,15 @@ import kotlin.math.roundToInt
 /** Chat's share of the width, between a readable column and one that leaves the video some room. */
 internal val ChatWidthRange = 0.15f..0.7f
 
+/** The strip the grip between the video and chat is drawn on, which is all the room it takes from them. */
+internal val ChatHandleGutter = 8.dp
+
 /**
  * The grip between the video and chat where they sit side by side. [fraction] is chat's share of
  * the width; dragging reports the pixels chat grew by.
+ *
+ * It's wider than the [ChatHandleGutter] it draws: lay it out centred on the gutter and over the
+ * panes' edges, so there's enough of it to grab between two panels that both take touches.
  */
 @Composable
 internal fun ChatWidthHandle(
@@ -69,9 +76,7 @@ internal fun ChatWidthHandle(
     val dragState = rememberDraggableState(onDrag)
     Box(
         modifier
-            // Wide enough to grab between two panels that both take touches
-            .width(20.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .width(24.dp)
             .draggable(dragState, Orientation.Horizontal, onDragStopped = { onDragStopped() })
             // TalkBack can't drag: offer the same as actions
             .semantics {
@@ -84,8 +89,15 @@ internal fun ChatWidthHandle(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.width(4.dp).height(40.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+        Box(Modifier.width(ChatHandleGutter).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(4.dp).height(40.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+        }
     }
+}
+
+/** Places the grip centred on its gutter, which starts at [gutterX], and above the panes it overlaps. */
+internal fun Placeable.PlacementScope.placeChatHandle(handle: Placeable, gutterX: Int, gutterWidth: Int) {
+    handle.place(gutterX - (handle.width - gutterWidth) / 2, 0, zIndex = 1f)
 }
 
 private enum class UnfoldedPart { Stream, Details, DetailsBackdrop, Handle, Chat, ChatBackdrop, Hidden }
@@ -191,7 +203,7 @@ internal fun UnfoldedLayout(
             }
             val detailsPart = part(UnfoldedPart.Details)
             val handle = part(UnfoldedPart.Handle)?.measure(Constraints.fixedHeight(height))
-            val handleWidth = handle?.width ?: 0
+            val handleWidth = if (handle != null) ChatHandleGutter.roundToPx() else 0
 
             // Where each pane goes, in this layout's own coordinates
             val videoBox: IntRect
@@ -259,8 +271,8 @@ internal fun UnfoldedLayout(
                 detailsBackdrop?.place(detailsBox.topLeft)
                 chatBackdrop?.place(chatBox.topLeft)
                 info?.let { (placeable, at) -> placeable.place(at) }
-                handle?.place(if (chatOnLeft) chatBox.right else videoBox.right, 0)
                 chatPanel.let { (placeable, at) -> placeable.place(at) }
+                handle?.let { placeChatHandle(it, if (chatOnLeft) chatBox.right else videoBox.right, handleWidth) }
             }
         }
     }

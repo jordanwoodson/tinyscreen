@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncAlt
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -69,8 +74,13 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -144,6 +154,7 @@ private val viewersFormat: NumberFormat = NumberFormat.getIntegerInstance()
 fun formatViewers(n: Int) = "${viewersFormat.format(n)} Viewers"
 
 /** Badges, title and buttons shown under the player (#stream-controls). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StreamControls(
     content: Content,
@@ -162,6 +173,8 @@ fun StreamControls(
     buttonsBelowTitle: Boolean = false,
     /** In portrait on a phone, start as a single compact bar that expands on tap to save vertical room for chat. */
     collapsible: Boolean = false,
+    /** Unfolded: the badges take a second line rather than scrolling sideways. */
+    wrapBadges: Boolean = false,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val showFull = !collapsible || expanded
@@ -298,11 +311,7 @@ fun StreamControls(
             )
             .padding(start = 12.dp, top = 8.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        val badges: @Composable () -> Unit = {
             when (content) {
                 is Content.Embedded -> {
                     val meta = content.meta?.metadata
@@ -337,6 +346,20 @@ fun StreamControls(
                 }
                 Content.Offline -> Unit
             }
+        }
+        if (wrapBadges) {
+            // With room to spare under them, every badge shows rather than the last few scrolling out of sight
+            FlowRow(
+                Modifier.fillMaxWidth().padding(end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) { badges() }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { badges() }
         }
         val hasButtons = content is Content.Embedded || (content is Content.Live && content.allLive.size >= 2)
         if (buttonsBelowTitle && hasButtons) {
@@ -399,7 +422,7 @@ fun platformPageUrl(embed: Embed): String? = when (embed.platform) {
 private fun TitleButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedButton(
         onClick = onClick,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         modifier = modifier,
     ) {
         Icon(icon, null, modifier = Modifier.size(16.dp))
@@ -455,58 +478,209 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
 }
 
 /**
- * The top embeds as a list, for the unfolded layouts' column of stream details: as many columns as
- * fit, each stream on a row of its own with room for its whole name.
+ * What else there is to watch, for the room the unfolded layouts have beside or under the video:
+ * the top embeds, Destiny's past streams and his latest uploads, each with its picture. A wide pane
+ * shows them as cards, a narrow one (the rail beside chat) as rows.
  */
 @Composable
-fun TopEmbedsGrid(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> Unit, modifier: Modifier = Modifier) {
+fun BrowsePane(
+    /** Null with "Show top embeds" off. */
+    embeds: List<TopEmbed>?,
+    vods: List<LatestVod>,
+    videos: List<LatestVod>,
+    current: Embed?,
+    onSelect: (Embed) -> Unit,
+    onOpenLink: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.background(scheme.surfaceContainerLow)) {
-        Text(
-            "Top embeds",
-            color = scheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
-        )
-        if (embeds.isEmpty()) {
-            Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-            return@Column
-        }
+    val pastStreams = vods.filter { it.embedUrl != null && !it.inProgress }
+    val uploads = videos.filter { it.embedUrl != null }
+    BoxWithConstraints(modifier.background(scheme.surfaceContainerLow)) {
+        val cards = maxWidth >= SHELF_CARDS_MIN_WIDTH
+        // Out of 12 grid columns, so cards and the rows two abreast share one grid
+        val cardSpan = if (!cards) SHELF_COLUMNS else SHELF_COLUMNS / shelfCardColumns(maxWidth)
+        val rowSpan = if (cards) SHELF_COLUMNS / 2 else SHELF_COLUMNS
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 200.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+            columns = GridCells.Fixed(SHELF_COLUMNS),
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            items(embeds) { e ->
-                val selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true
-                val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 2.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Tab) { onSelect(e.embed) }
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-                        platformIcon(e.platform)?.let { Icon(painterResource(it), null, tint = tint, modifier = Modifier.size(14.dp)) }
+            fun header(text: String) = item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                Text(
+                    text,
+                    color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
+                )
+            }
+            if (embeds != null) {
+                header("Top embeds")
+                if (embeds.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(e.displayName, color = tint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        // The strip has no room to say what each stream is; a list does
-                        e.metadata?.title?.takeIf { it.isNotBlank() }?.let { title ->
-                            Text(title, color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text("${e.count}", color = tint.copy(alpha = 0.75f), fontSize = 12.sp)
+                }
+                items(embeds, span = { GridItemSpan(cardSpan) }, contentType = { "embed" }) { e ->
+                    ShelfItem(
+                        card = cards,
+                        title = e.displayName,
+                        subtitle = e.metadata?.title?.takeIf { it.isNotBlank() },
+                        thumbnail = e.metadata?.previewUrl,
+                        platform = e.platform,
+                        live = e.metadata?.live == true,
+                        watching = e.count,
+                        selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true,
+                        onClick = { onSelect(e.embed) },
+                    )
                 }
             }
+            if (pastStreams.isNotEmpty()) {
+                header("Past streams")
+                // Rows even in a wide pane: Kick gives every stream the channel's one picture
+                items(pastStreams, span = { GridItemSpan(rowSpan) }, contentType = { "vod" }) { vod ->
+                    ShelfItem(
+                        card = false,
+                        title = vod.title ?: "Untitled stream",
+                        subtitle = listOfNotNull(
+                            vod.platform?.let(Embed::platformName),
+                            fromNow(Times.parse(vod.streamEndTime)).takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ").takeIf { it.isNotEmpty() },
+                        thumbnail = vod.mediumThumbnailUrl,
+                        platform = vod.platform,
+                        titleLines = 2,
+                        onClick = { vod.embedUrl?.let(onOpenLink) },
+                    )
+                }
+            }
+            if (uploads.isNotEmpty()) {
+                header("Latest videos")
+                items(uploads, span = { GridItemSpan(cardSpan) }, contentType = { "video" }) { video ->
+                    ShelfItem(
+                        card = cards,
+                        title = video.title ?: "Untitled video",
+                        subtitle = fromNow(Times.parse(video.publishDate)).takeIf { it.isNotEmpty() },
+                        thumbnail = video.mediumThumbnailUrl,
+                        platform = video.platform ?: "youtube",
+                        selected = video.id != null && current?.matches(video.platform ?: "youtube", video.id) == true,
+                        titleLines = 2,
+                        onClick = { video.embedUrl?.let(onOpenLink) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private const val SHELF_COLUMNS = 12
+private val SHELF_CARDS_MIN_WIDTH = 400.dp
+
+/** As many cards across as fit at a width their titles still read at; a divisor of [SHELF_COLUMNS]. */
+internal fun shelfCardColumns(width: Dp): Int = when ((width / 158.dp).toInt()) {
+    in Int.MIN_VALUE..2 -> 2
+    3 -> 3
+    4, 5 -> 4
+    else -> 6
+}
+
+/** One thing to watch in [BrowsePane]: its picture over its name as a [card], or beside it as a row. */
+@Composable
+private fun ShelfItem(
+    card: Boolean,
+    title: String,
+    subtitle: String?,
+    thumbnail: String?,
+    platform: String?,
+    onClick: () -> Unit,
+    live: Boolean = false,
+    /** Chatters watching it, for a top embed. */
+    watching: Int? = null,
+    selected: Boolean = false,
+    /** A channel's name fits on one line; a video's title is the whole of what it says. */
+    titleLines: Int = 1,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
+    val shape = RoundedCornerShape(10.dp)
+    val frame = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 2.dp)
+        .clip(shape)
+        .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
+        .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+    val name: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier) {
+            platformIcon(platform ?: "")?.let {
+                // Beside the first line, however many the title takes
+                Icon(painterResource(it), null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(13.dp))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(title, color = scheme.onSurface, fontSize = 13.sp, lineHeight = 17.sp, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val count: @Composable (Color) -> Unit = { color ->
+        if (watching != null) {
+            Row(Modifier.clearAndSetSemantics { contentDescription = "$watching watching" }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Visibility, null, tint = color, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(viewersFormat.format(watching), color = color, fontSize = 11.sp, lineHeight = 14.sp)
+            }
+        }
+    }
+    if (card) {
+        Column(frame.padding(6.dp)) {
+            Box {
+                Thumbnail(thumbnail, platform, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                if (live) {
+                    Text(
+                        "LIVE",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xFFC62828), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+                if (watching != null) {
+                    Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                        count(Color.White)
+                    }
+                }
+            }
+            name(Modifier.padding(top = 6.dp))
+            if (subtitle != null) {
+                Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    } else {
+        Row(frame.heightIn(min = 52.dp).padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumbnail(thumbnail, platform, Modifier.width(72.dp).aspectRatio(16f / 9f))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                name(Modifier)
+                if (subtitle != null) {
+                    Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (watching != null) {
+                Spacer(Modifier.width(8.dp))
+                count(tint.copy(alpha = 0.8f))
+            }
+        }
+    }
+}
+
+/** A stream's picture, with its platform's mark standing in until (or unless) the picture loads. */
+@Composable
+private fun Thumbnail(url: String?, platform: String?, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier.clip(RoundedCornerShape(6.dp)).background(scheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+        platformIcon(platform ?: "")?.let {
+            Icon(painterResource(it), null, tint = scheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+        }
+        if (url != null) {
+            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
     }
 }

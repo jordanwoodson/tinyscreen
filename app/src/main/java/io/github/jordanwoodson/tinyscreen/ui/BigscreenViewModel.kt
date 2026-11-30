@@ -100,6 +100,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     val streamInfo = live.streamInfo
     val embeds = live.embeds
     val latestVod = live.latestVod
+    val vods = live.vods
+    val videos = live.videos
 
     private val failedAutoEmbeds = MutableStateFlow(emptySet<Embed>())
     private var linkJob: Job? = null

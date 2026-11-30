@@ -53,6 +53,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -493,6 +494,8 @@ private fun MainScreen(
                 }
             } else if (layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside) {
                 val embeds by vm.embeds.collectAsState()
+                val vods by vm.vods.collectAsState()
+                val videos by vm.videos.collectAsState()
                 val content by vm.content.collectAsState()
                 val items = buildList {
                     add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) { cinema = !cinema })
@@ -521,10 +524,18 @@ private fun MainScreen(
                         { modifier ->
                             Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                                 // Beside chat the column is as wide as a phone; under the video it's a narrow rail
-                                StreamControlsFor(vm, host, activity, buttonsBelowTitle = layout == ScreenLayout.Stacked)
-                                if (settings.showTopEmbeds) {
-                                    TopEmbedsGrid(embeds = embeds, current = content.embed, onSelect = openEmbed, modifier = Modifier.weight(1f).fillMaxWidth())
-                                }
+                                StreamControlsFor(vm, host, activity, buttonsBelowTitle = layout == ScreenLayout.Stacked, wrapBadges = true)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                // The rest of the column is for what else there is to watch
+                                BrowsePane(
+                                    embeds = embeds.takeIf { settings.showTopEmbeds },
+                                    vods = vods,
+                                    videos = videos,
+                                    current = content.embed,
+                                    onSelect = openEmbed,
+                                    onOpenLink = { vm.openLink(it) },
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
                             }
                         }
                     },
@@ -752,6 +763,7 @@ private fun StreamControlsFor(
     activity: MainActivity,
     buttonsBelowTitle: Boolean = false,
     collapsible: Boolean = false,
+    wrapBadges: Boolean = false,
 ) {
     val content by vm.content.collectAsState()
     val playback by vm.playback.collectAsState()
@@ -774,6 +786,7 @@ private fun StreamControlsFor(
         onReload = vm::reload,
         buttonsBelowTitle = buttonsBelowTitle,
         collapsible = collapsible,
+        wrapBadges = wrapBadges,
     )
 }
 
@@ -1008,7 +1021,7 @@ private fun LandscapeLayout(
             val height = constraints.maxHeight
             fun part(id: LandscapePart) = measurables.firstOrNull { it.layoutId == id }
             val handle = part(LandscapePart.Handle)?.measure(Constraints.fixedHeight(height))
-            val handleWidth = handle?.width ?: 0
+            val handleWidth = if (handle != null) ChatHandleGutter.roundToPx() else 0
             val minChat = 260.dp.roundToPx()
             val chatWidth = if (handle == null) {
                 0
@@ -1023,13 +1036,12 @@ private fun LandscapeLayout(
                 hidden?.place(0, 0)
                 if (settings.chatOnLeft) {
                     chatPanel?.place(0, 0)
-                    handle?.place(chatWidth, 0)
                     streamPanel.place(chatWidth + handleWidth, 0)
                 } else {
                     streamPanel.place(0, 0)
-                    handle?.place(streamWidth, 0)
                     chatPanel?.place(streamWidth + handleWidth, 0)
                 }
+                handle?.let { placeChatHandle(it, if (settings.chatOnLeft) chatWidth else streamWidth, handleWidth) }
             }
         }
     }

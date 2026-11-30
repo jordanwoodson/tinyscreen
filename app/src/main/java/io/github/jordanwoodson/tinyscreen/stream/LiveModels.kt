@@ -93,7 +93,10 @@ data class EmbedMetadata(
 @Serializable
 data class BannedEmbed(val platform: String, val name: String, val reason: String? = null)
 
-/** `dggApi:youtubeVods` — only the first (latest) entry is shown. */
+/**
+ * A past stream (`dggApi:youtubeVods`, newest first) or one of Destiny's uploads (`dggApi:videos`).
+ * The stream that's live now is listed as a VOD too, with an end time equal to its start.
+ */
 @Serializable
 data class LatestVod(
     val id: String? = null,
@@ -105,7 +108,11 @@ data class LatestVod(
     val streamEndTime: String? = null,
     val url: String? = null,
     val embedUrl: String? = null,
-)
+    val publishDate: String? = null,
+) {
+    /** Still being streamed: there's nothing to go back and watch yet. */
+    val inProgress: Boolean get() = streamStartTime != null && streamStartTime == streamEndTime
+}
 
 object Times {
     private val offsetNoColon: DateTimeFormatter = DateTimeFormatterBuilder()

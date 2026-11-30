@@ -71,10 +71,12 @@ Folded (the cover screen, or any phone):
   With chat hidden, the player's controls bring back the menu and chat.
 
 Unfolded (the inner screen, or a tablet), whichever way it's held:
-- By default, the video plays on the left with stream info and top embeds below it. Chat fills the
+- By default, the video plays on the left with stream info below it, and under that what else there is
+  to watch, with pictures: the top embeds, Destiny's past streams and his latest videos. Chat fills the
   right side. Drag the divider to adjust its width.
-- **⋮ → Chat under video** puts chat and stream info below a full-width video. **Chat beside video**
-  restores the side-by-side layout. Cinema Mode and Swap sides work in both.
+- **⋮ → Chat under video** puts chat and stream info below a full-width video, with the same list as a
+  rail beside chat. **Chat beside video** restores the side-by-side layout. Cinema Mode and Swap sides
+  work in both.
 - Half open on a table, the video stands on the upper half and everything else lies on the lower one.
   Half open like a book, the video and info take one page and chat the other. Nothing straddles the hinge.
 - The player's fullscreen button gives the video the whole inner screen; Back returns.
@@ -84,7 +86,8 @@ Unfolded (the inner screen, or a tablet), whichever way it's held:
 Folding and unfolding keep the stream playing and chat where it was.
 
 **Settings** are grouped into Playback, Chat, Highlights and filters, Notifications, and Layout and
-appearance, with a search across all of them. Tagged users can be edited there as well as with `/tag`.
+appearance, with a search across all of them. Unfolded, the groups are listed beside the one that's
+open. Tagged users can be edited there as well as with `/tag`.
 
 Sign in from the menu with any of destiny.gg's login options (Google may refuse embedded browsers;
 Kick, Twitch, X, Reddit and Discord work).

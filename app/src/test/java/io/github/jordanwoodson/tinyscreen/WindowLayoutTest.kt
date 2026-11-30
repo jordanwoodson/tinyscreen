@@ -1,12 +1,14 @@
 package io.github.jordanwoodson.tinyscreen
 
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
 import io.github.jordanwoodson.tinyscreen.ui.EdgeInsets
 import io.github.jordanwoodson.tinyscreen.ui.Fold
 import io.github.jordanwoodson.tinyscreen.ui.ScreenLayout
 import io.github.jordanwoodson.tinyscreen.ui.WindowShape
 import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
 import io.github.jordanwoodson.tinyscreen.ui.computePortraitLayout
+import io.github.jordanwoodson.tinyscreen.ui.shelfCardColumns
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -215,5 +217,18 @@ class WindowLayoutTest {
         assertTrue(open.showMiniBar)
         assertFalse(open.showTopEmbeds)
         assertEquals(467, open.chatHeight)
+    }
+
+    @Test
+    fun `cards under the video come as many across as fit, in a count the 12-column grid divides by`() {
+        // One page of the half-open inner screen, the column beside chat, the same with chat at its narrowest
+        assertEquals(2, shelfCardColumns(425.dp))
+        assertEquals(3, shelfCardColumns(525.dp))
+        assertEquals(3, shelfCardColumns(560.dp))
+        // A tablet's column
+        assertEquals(4, shelfCardColumns(700.dp))
+        assertEquals(4, shelfCardColumns(800.dp))
+        assertEquals(6, shelfCardColumns(1000.dp))
+        for (width in 300..1400 step 20) assertEquals(0, 12 % shelfCardColumns(width.dp))
     }
 }
