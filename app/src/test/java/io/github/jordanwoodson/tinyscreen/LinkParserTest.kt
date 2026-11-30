@@ -28,6 +28,16 @@ class LinkParserTest {
     }
 
     @Test
+    fun `parses the site's own links to past streams and videos, which leave the host off`() {
+        assertEquals(Embed("youtube", "hBCB99pNG4A"), LinkParser.parse("/bigscreen#youtube/hBCB99pNG4A"))
+        assertEquals(
+            Embed("kick-vod", "Destiny/37d74a91-efc7-4dd2-901d-1c1f178757e6"),
+            LinkParser.parse("/bigscreen#kick-vod/Destiny/37d74a91-efc7-4dd2-901d-1c1f178757e6"),
+        )
+        assertNull(LinkParser.parse("/bigscreen"))
+    }
+
+    @Test
     fun keepsTimestamps() {
         assertEquals(Embed("youtube", "dQw4w9WgXcQ", 42), LinkParser.parse("https://youtu.be/dQw4w9WgXcQ?t=42"))
         assertEquals(Embed("youtube", "dQw4w9WgXcQ", 90), LinkParser.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s"))

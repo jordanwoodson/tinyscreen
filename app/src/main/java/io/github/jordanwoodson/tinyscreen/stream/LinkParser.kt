@@ -12,6 +12,8 @@ object LinkParser {
     fun parse(text: String): Embed? {
         val trimmed = text.trim()
         if (trimmed.startsWith("#")) return Embed.fromHash(trimmed)
+        // The site's own links to its past streams and videos leave the host off: "/bigscreen#youtube/…"
+        if (trimmed.startsWith("/bigscreen#")) return Embed.fromHash(trimmed.removePrefix("/bigscreen"))
         val url = urlInText.find(trimmed)?.value ?: return null
         return fromUrl(url)
     }
