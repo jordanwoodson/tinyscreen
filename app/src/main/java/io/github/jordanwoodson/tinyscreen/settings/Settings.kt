@@ -79,6 +79,8 @@ data class AppSettings(
     val rememberQuality: Boolean = true,
     val backgroundPlayback: Boolean = true,
     val autoPip: Boolean = true,
+    /** Play without audio focus, so other apps' audio (Spotify) keeps playing alongside the stream. */
+    val mixWithOtherApps: Boolean = true,
     val lowLatency: Boolean = true,
     val nativePlayer: Boolean = true,
     val adblock: Boolean = true,
@@ -146,6 +148,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val rememberQuality = booleanPreferencesKey("remember_quality")
         val backgroundPlayback = booleanPreferencesKey("background_playback")
         val autoPip = booleanPreferencesKey("auto_pip")
+        val mixWithOtherApps = booleanPreferencesKey("mix_with_other_apps")
         val lowLatency = booleanPreferencesKey("low_latency")
         val nativePlayer = booleanPreferencesKey("native_player")
         val adblock = booleanPreferencesKey("adblock")
@@ -202,6 +205,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             rememberQuality = this[Keys.rememberQuality] ?: d.rememberQuality,
             backgroundPlayback = this[Keys.backgroundPlayback] ?: d.backgroundPlayback,
             autoPip = this[Keys.autoPip] ?: d.autoPip,
+            mixWithOtherApps = this[Keys.mixWithOtherApps] ?: d.mixWithOtherApps,
             lowLatency = this[Keys.lowLatency] ?: d.lowLatency,
             nativePlayer = this[Keys.nativePlayer] ?: d.nativePlayer,
             adblock = this[Keys.adblock] ?: d.adblock,
@@ -278,6 +282,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.rememberQuality, old.rememberQuality, new.rememberQuality)
         putIfChanged(Keys.backgroundPlayback, old.backgroundPlayback, new.backgroundPlayback)
         putIfChanged(Keys.autoPip, old.autoPip, new.autoPip)
+        putIfChanged(Keys.mixWithOtherApps, old.mixWithOtherApps, new.mixWithOtherApps)
         putIfChanged(Keys.lowLatency, old.lowLatency, new.lowLatency)
         putIfChanged(Keys.nativePlayer, old.nativePlayer, new.nativePlayer)
         putIfChanged(Keys.adblock, old.adblock, new.adblock)

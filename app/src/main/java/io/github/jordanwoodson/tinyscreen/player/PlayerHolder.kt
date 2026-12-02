@@ -133,13 +133,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 .setBufferDurationsMs(12_000, 50_000, 1_000, 2_000)
                 .build(),
         )
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            true,
-        )
+        .setAudioAttributes(AUDIO_ATTRIBUTES, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .setSeekBackIncrementMs(10_000)
@@ -147,6 +141,20 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         .build()
 
     val languages = LanguageTracks(appContext, player)
+
+    private val callPause = CallPause(appContext, player)
+
+    /**
+     * "Play alongside other apps": no audio focus, so Spotify and the like keep playing with the
+     * stream instead of one pausing the other. Calls still pause it ([CallPause]).
+     */
+    var mixWithOtherApps: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            player.setAudioAttributes(AUDIO_ATTRIBUTES, !value)
+            callPause.enabled = value
+        }
 
     private val _current = MutableStateFlow<ResolvedStream?>(null)
     val current: StateFlow<ResolvedStream?> = _current.asStateFlow()
@@ -612,5 +620,9 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         const val MAX_RETRIES = 6
         const val GAP_STALL_MS = 6_000L
         const val GAP_AHEAD_MS = 4_000L
+        val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
     }
 }

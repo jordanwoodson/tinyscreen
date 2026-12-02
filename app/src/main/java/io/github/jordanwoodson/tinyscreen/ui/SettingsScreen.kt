@@ -230,6 +230,12 @@ fun SettingsScreen(
         toggle(SettingsPage.Playback, "Low latency", "Stay close to the live edge", settings.lowLatency) { v -> onChange { it.copy(lowLatency = v) } }
         toggle(SettingsPage.Playback, "Background playback", "Keep audio playing when you leave the app", settings.backgroundPlayback) { v -> onChange { it.copy(backgroundPlayback = v) } }
         toggle(SettingsPage.Playback, "Picture-in-picture on leave", "Shrink the stream into a floating window when you go home", settings.autoPip) { v -> onChange { it.copy(autoPip = v) } }
+        toggle(
+            SettingsPage.Playback,
+            "Play alongside other apps",
+            "Spotify and other apps' audio keep playing with the stream instead of one pausing the other. Calls still pause it",
+            settings.mixWithOtherApps,
+        ) { v -> onChange { it.copy(mixWithOtherApps = v) } }
         toggle(SettingsPage.Playback, "Block ads", "Strip stitched Twitch ads and block ad/tracker hosts in web views", settings.adblock) { v -> onChange { it.copy(adblock = v) } }
         entry(SettingsPage.Playback, "Open supported links destiny.gg bigscreen default app") {
             val intent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.fromParts("package", context.packageName, null))

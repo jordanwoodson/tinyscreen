@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Hand-rolled dependency graph; everything here lives as long as the process. */
@@ -69,6 +70,9 @@ class AppGraph(val app: Application) {
         // Playback that stops in the background (paused, sleep timer) starts the countdown again
         scope.launch {
             p.isPlaying.collect { playing -> if (!playing && !inForeground && !pausedSockets) armIdleCheck() }
+        }
+        scope.launch {
+            settings.settings.map { it.mixWithOtherApps }.distinctUntilChanged().collect { p.mixWithOtherApps = it }
         }
         // Streams start at the Wi-Fi or mobile quality; with "Remember my choice", a pick from the
         // player menu becomes the new default for the network it was made on.

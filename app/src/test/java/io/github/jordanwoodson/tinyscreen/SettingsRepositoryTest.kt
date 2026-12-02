@@ -71,6 +71,7 @@ class SettingsRepositoryTest {
         rememberQuality = false,
         backgroundPlayback = false,
         autoPip = false,
+        mixWithOtherApps = false,
         lowLatency = false,
         nativePlayer = false,
         adblock = false,
