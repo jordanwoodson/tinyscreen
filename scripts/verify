@@ -20,8 +20,8 @@
 # leaves the environment (ANDROID_SERIAL included) untouched, and keeps the last 10 logs in
 # build/verify/. The same script is used in several repositories: only the two lines below differ.
 
-# Tinyscreen's check before pushing (AGENTS.md):
-DEFAULT_TASKS=(:app:testDebugUnitTest :app:lintRelease :app:assembleRelease)
+# Tinyscreen's check before pushing, including the screenshot comparison (scripts/screenshots):
+DEFAULT_TASKS=(:app:testDebugUnitTest :app:verifyRoborazziDebug :app:lintRelease :app:assembleRelease)
 
 set -u
 

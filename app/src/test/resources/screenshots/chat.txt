@@ -1,0 +1,7 @@
+NAMES {"users": [{"nick": "Finch"}, {"nick": "River"}, {"nick": "Mira"}], "connectioncount": 42}
+MSG {"nick": "Finch", "id": 1, "timestamp": 1750000000000, "data": "Did anyone catch the afternoon stream?"}
+MSG {"nick": "River", "id": 2, "timestamp": 1750000001000, "data": "Just finished the first half."}
+MSG {"nick": "Mira", "id": 3, "timestamp": 1750000002000, "data": "Which part had the chess games?"}
+MSG {"nick": "Finch", "id": 1, "timestamp": 1750000003000, "data": "About twenty minutes in. They go through the endgame on the board."}
+MSG {"nick": "Mira", "id": 3, "timestamp": 1750000004000, "data": "Thanks! I saved it for later."}
+MSG {"nick": "River", "id": 2, "timestamp": 1750000005000, "data": "The replay is up in Latest VOD."}

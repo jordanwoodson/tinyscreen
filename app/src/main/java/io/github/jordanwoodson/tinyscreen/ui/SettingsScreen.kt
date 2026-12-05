@@ -109,6 +109,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onClearPlatformLogins: () -> Unit,
     onBack: () -> Unit,
+    appLabel: String = "Tinyscreen ${BuildConfig.VERSION_NAME}",
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
@@ -358,7 +359,7 @@ fun SettingsScreen(
             }
             val about: @Composable () -> Unit = {
                 Text(
-                    "Tinyscreen ${BuildConfig.VERSION_NAME} — an unofficial destiny.gg bigscreen client",
+                    "$appLabel — an unofficial destiny.gg bigscreen client",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),

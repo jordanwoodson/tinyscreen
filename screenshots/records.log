@@ -1,0 +1,53 @@
+2026-12-05T19:24Z  Claude Code (ac9247d)
+  why: Establish Tinyscreen’s native layouts and offline states on the phone, cover and unfolded displays
+  added: blocked_cover.png
+  added: blocked_phone-dark.png
+  added: blocked_phone.png
+  added: blocked_unfolded.png
+  added: chat-only-disconnected_cover.png
+  added: drawer_cover.png
+  added: drawer_phone-dark.png
+  added: drawer_phone.png
+  added: drawer_unfolded.png
+  added: embed_cover.png
+  added: embed_phone-dark.png
+  added: embed_phone.png
+  added: embed_unfolded.png
+  added: history-empty_cover.png
+  added: history-empty_phone-dark.png
+  added: history-empty_phone.png
+  added: history-empty_unfolded.png
+  added: history_cover.png
+  added: history_phone-dark.png
+  added: history_phone.png
+  added: history_unfolded.png
+  added: notification-permission_cover.png
+  added: settings_cover.png
+  added: settings_phone-dark.png
+  added: settings_phone.png
+  added: settings_unfolded.png
+  added: start-stacked_unfolded.png
+  added: start_cover.png
+  added: start_phone-dark.png
+  added: start_phone.png
+  added: start_unfolded.png
+
+2026-12-05T19:25Z  Codex (ac9247d)
+  why: Capture resting controls after semantic actions, without touch ripples. Codex also created the initial 31 references under the orchestrator’s inherited Claude Code identity.
+  changed: blocked_cover.png
+  changed: blocked_phone-dark.png
+  changed: blocked_phone.png
+  changed: blocked_unfolded.png
+  changed: chat-only-disconnected_cover.png
+  changed: embed_cover.png
+  changed: embed_phone-dark.png
+  changed: embed_phone.png
+  changed: embed_unfolded.png
+  changed: history-empty_cover.png
+  changed: history-empty_phone-dark.png
+  changed: history-empty_phone.png
+  changed: history-empty_unfolded.png
+  changed: history_phone-dark.png
+  changed: history_phone.png
+  changed: history_unfolded.png
+

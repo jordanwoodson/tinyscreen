@@ -11,7 +11,7 @@
   The keystore lives outside the repo in `~/.android/tinyscreen/` (`key.properties` here is a symlink to it)
   and in the repo's Actions secrets.
 - Check before pushing: `scripts/verify`. It runs
-  `./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease` and prints only the result;
+  `:app:testDebugUnitTest :app:verifyRoborazziDebug :app:lintRelease :app:assembleRelease` and prints only the result;
   the full log is in the file it names. `scripts/verify <gradle args>` runs other tasks the same way
   (CI fails the release on a lint error that isn't in `app/lint-baseline.xml`)
 - Devices: read `~/projects/android/AGENTS.md` before using an emulator or the phone. It has the rules
@@ -35,3 +35,29 @@ network. Run them after a change to the UI, navigation or startup, on an emulato
   (`scripts/test-playback.py`) or R8 crashes in a release build (`scripts/smoke-test-release.sh`).
 - Maestro needs the device's UI automation connection: `android layout` leaves a server holding it,
   which the script stops first; don't run `android layout` on the device while flows run.
+
+## Screenshots
+
+The JVM screenshot tests run Roborazzi on Robolectric with fixed guest chat, stream listings and watch
+history. They cover the offline start screen, drawer, Continue watching with and without saved videos,
+Settings, a web embed frame and a blocked embed. The Motorola edge 2025 runs in both system light and
+dark modes with Tinyscreen’s built-in dark palette. The Fold cover also shows chat-only mode with a
+disconnected chat and the notification permission prompt. The unfolded display shows the side-by-side
+and stacked layouts and two-pane Settings.
+
+- Run `scripts/screenshots check` after changing layouts, strings, theme or Compose dependencies.
+  A match is silent. Each difference names the reference and its comparison image in
+  `app/build/screenshots/diff` (reference, difference, current). The default `scripts/verify` includes
+  this comparison. Plain unit-test and release CI tasks skip screenshot tests.
+- Run `scripts/screenshots render` to inspect the current UI. Read each screen’s `*.uitree.json` in
+  `app/build/screenshots/render` for text and bounds, then open its PNG. Images are recorded at half
+  resolution after layout at the device’s full size.
+- For an intentional visual change, inspect the diffs and run
+  `scripts/screenshots record --reason "<why>"`. The command updates `screenshots/reference`, logs
+  the author, reason and affected images in `screenshots/records.log`, and prints their names. Include
+  each changed image in your report. Investigate unexpected differences. Keep the comparison tolerance
+  and test coverage intact. Use the record command for every reference update. The Claude Code hook
+  in `.claude/settings.json` rejects direct reference edits and direct Roborazzi recording.
+- Tests live in `app/src/test/java/io/github/jordanwoodson/tinyscreen/screenshots` and socket fixtures
+  in `app/src/test/resources/screenshots`. Robolectric leaves embedded web players, platform chat
+  pages and login web pages blank. For playback and device navigation use the checks described above.

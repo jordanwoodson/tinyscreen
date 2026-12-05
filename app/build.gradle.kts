@@ -101,6 +101,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
         }
     }
@@ -141,7 +142,34 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
 
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+}
+
+// Apply the renderer only for screenshot runs. Plain unit tests (including CI) keep their
+// configuration cache and do not start a renderer.
+val screenshotRun = gradle.startParameter.taskNames.any { it.contains("Roborazzi", ignoreCase = true) } ||
+    listOf("record", "compare", "verify").any { providers.gradleProperty("roborazzi.test.$it").orNull == "true" }
+
+if (screenshotRun) {
+    apply(plugin = "io.github.takahirom.roborazzi")
+    configure<io.github.takahirom.roborazzi.RoborazziExtension> {
+        outputDir.set(layout.projectDirectory.dir(providers.gradleProperty("tinyscreen.screenshots.dir").orElse("../screenshots/reference")))
+        compare { outputDir.set(layout.buildDirectory.dir("screenshots/diff")) }
+    }
+}
+tasks.withType<Test>().configureEach {
+    if (screenshotRun) {
+        // Roborazzi 1.81 captures Project in its test action.
+        notCompatibleWithConfigurationCache("Roborazzi uses Project when calculating screenshot paths")
+        inputs.files(fileTree(rootProject.file("screenshots/reference")))
+            .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("screenshotReferences")
+    } else {
+        exclude("**/screenshots/**")
+    }
 }
