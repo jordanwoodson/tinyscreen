@@ -16,7 +16,7 @@
   (CI fails the release on a lint error that isn't in `app/lint-baseline.xml`)
 - Devices: read `~/projects/android/AGENTS.md` before using an emulator or the phone. It has the rules
   for `android-emu` (a disposable Pixel 11 Pro Fold emulator of your own) and `android-phone` (the one
-  real Motorola, which is Jordan's everyday phone) that every Android repo here shares.
+  real Motorola, Jordan's dedicated development phone) that every Android repo here shares.
 
 ## Flows
 
