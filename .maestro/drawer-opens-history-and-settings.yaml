@@ -1,0 +1,28 @@
+# The app menu opens. On a fresh install Continue watching is empty, and Settings opens
+# and finds a setting by searching.
+# APP_ID: scripts/flows passes the installed app's id; without it, the debug build's.
+appId: ${APP_ID || 'io.github.jordanwoodson.tinyscreen.debug'}
+name: Menu opens Continue watching and Settings
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Menu
+    timeout: 20000
+- tapOn: Menu
+- assertVisible: Log in to destiny.gg
+- assertVisible: Big Screen Live
+- tapOn: Continue watching
+- assertVisible: Recently watched videos will appear here.
+- tapOn: Close
+- assertNotVisible: Recently watched videos will appear here.
+- tapOn: Menu
+- tapOn: Settings
+- tapOn: Search settings
+- inputText: text size
+- assertVisible: Chat text size
+- pressKey: Back
+- pressKey: Back
+- extendedWaitUntil:
+    visible: Menu
+    timeout: 5000

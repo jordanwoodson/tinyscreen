@@ -1,0 +1,18 @@
+# destiny.gg chat reaches a definite state without an account: connected as Guest, or the
+# app's own "Disconnected" state when the network blocks chat. Reconnecting from the chat
+# options menu gets there again.
+# APP_ID: scripts/flows passes the installed app's id; without it, the debug build's.
+appId: ${APP_ID || 'io.github.jordanwoodson.tinyscreen.debug'}
+name: Chat connects as a guest, or says it is disconnected
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: '(Connected as Guest\. Serving .*|Disconnected.*)'
+    timeout: 30000
+- assertVisible: Log in
+- tapOn: Chat options
+- tapOn: Reconnect chat
+- extendedWaitUntil:
+    visible: '(Connected as Guest\. Serving .*|Disconnected.*)'
+    timeout: 30000

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# flows: run the Maestro flows in .maestro/ on one device and print only the result.
+#
+#   scripts/flows [SERIAL] [APK]
+#
+#   SERIAL  adb serial of the device (default: $ANDROID_SERIAL). Flows run on that device only.
+#   APK     install this first (adb install -r) and test its application id. Without it, the
+#           app must already be installed: the id is $APP_ID, else the debug build's.
+#
+# Prints one line per flow and a final OK or FAILED line naming the run's folder under
+# build/flows/: Maestro's console output (maestro.txt), its JUnit report (report.xml), its log
+# (flows/maestro.log) and a folder per flow with the commands it ran, the device's logcat and,
+# when it failed, a screenshot and the screen hierarchy (flows/<flow name>/). The newest run is
+# also build/flows/latest; the last 10 are kept. Exit status: 0 every flow passed,
+# 1 a flow failed, 2 the flows couldn't run.
+#
+# Before running it removes what would stop the flows on a fresh device: it stops the `android`
+# CLI's layout server (it holds the UI automation connection Maestro needs) and lets the app open
+# destiny.gg/bigscreen links (otherwise Chrome takes them). It needs `maestro` on PATH.
+set -u
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 2
+cd -- "$root" || exit 2
+die() { echo "flows: $*"; exit 2; }
+
+serial=${ANDROID_SERIAL:-}
+apk=""
+for arg in "$@"; do
+  case $arg in
+    -h | --help) sed -n '2,/^set -u/{/^set -u/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+    *.apk) apk=$arg ;;
+    *) serial=$arg ;;
+  esac
+done
+[ -n "$serial" ] || die "name the device: scripts/flows SERIAL [APK], or set ANDROID_SERIAL"
+command -v maestro >/dev/null || die "maestro is not on PATH"
+command -v adb >/dev/null || die "adb is not on PATH"
+dev() { adb -s "$serial" "$@"; }
+[ "$(dev get-state 2>/dev/null)" = device ] || die "device $serial is not connected (adb devices -l)"
+
+keep_runs=10
+base=$root/build/flows
+run=$base/$(date +%Y%m%d-%H%M%S)-$serial
+mkdir -p -- "$run" || exit 2
+ln -sfn -- "${run##*/}" "$base/latest"
+setup_log=$run/setup.txt
+
+app_id=${APP_ID:-io.github.jordanwoodson.tinyscreen.debug}
+if [ -n "$apk" ]; then
+  [ -f "$apk" ] || die "no APK at $apk"
+  sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+  [ -n "$sdk" ] || sdk=$(sed -n 's/^sdk\.dir=//p' local.properties 2>/dev/null | tail -n 1)
+  aapt2=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name aapt2 2>/dev/null | sort -V | tail -n 1)
+  [ -n "$aapt2" ] || die "aapt2 not found to read the APK's application id; set ANDROID_HOME"
+  app_id=$("$aapt2" dump badging "$apk" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+  [ -n "$app_id" ] || die "couldn't read the application id of $apk"
+  dev install -r "$apk" >>"$setup_log" 2>&1 || die "installing $apk failed; see $setup_log"
+fi
+dev shell pm path "$app_id" >/dev/null 2>&1 || die "$app_id is not installed on $serial; pass an APK"
+
+{
+  # Only one UiAutomation client can hold the device; `android layout` leaves its server running.
+  if [ -n "$(dev shell pidof com.android.cli.interact.instrumentation 2>/dev/null | tr -d '\r')" ]; then
+    echo "stopping the android CLI's layout server"
+    dev shell am force-stop com.android.cli.interact.instrumentation
+  fi
+  dev shell pm set-app-links-user-selection --user 0 --package "$app_id" true all
+} >>"$setup_log" 2>&1
+
+start=$SECONDS
+run_maestro() {
+  rm -rf -- "$run/flows" "$run/report.xml"
+  timeout 1200 maestro test --device "$serial" --no-ansi -e APP_ID="$app_id" \
+    --format junit --output "$run/report.xml" \
+    --debug-output "$run/flows" --flatten-debug-output "$root/.maestro" \
+    >"$run/maestro.txt" 2>&1 </dev/null
+}
+# Maestro asks every attached device and emulator who it is before it picks one, and reports a
+# device that adb lists as "not connected" when that fails (seen while another emulator was
+# booting or changing posture). Try again a little later.
+for attempt in 1 2 3; do
+  run_maestro
+  status=$?
+  [ ! -s "$run/report.xml" ] && grep -q 'not connected' "$run/maestro.txt" &&
+    [ "$(dev get-state 2>/dev/null)" = device ] && [ "$attempt" -lt 3 ] || break
+  echo "maestro did not find $serial (attempt $attempt); retrying" >>"$setup_log"
+  sleep 10
+done
+
+# Keep the newest runs only.
+mapfile -t old < <(find "$base" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -"$keep_runs")
+[ ${#old[@]} -eq 0 ] || rm -rf -- "${old[@]}"
+
+took=$((SECONDS - start))s
+if [ ! -s "$run/report.xml" ]; then
+  echo "flows: FAILED: Maestro did not run the flows ($app_id on $serial, exit $status)"
+  grep -vE '^\s*(at |$)|^The stack trace' "$run/maestro.txt" | grep -v '│\|╭\|╰' | tail -n 4 | sed 's/^/  /'
+  if grep -q 'driver did not start up in time' "$run/maestro.txt"; then
+    echo "  another UI automation client (uiautomator, android layout) may hold the device"
+  fi
+  echo "evidence: $run"
+  exit 2
+fi
+
+# One line per flow from the JUnit report: result, flow file, time, and the failure.
+python3 -I - "$run/report.xml" <<'EOF'
+import os, sys, xml.etree.ElementTree as ET
+for case in ET.parse(sys.argv[1]).iter("testcase"):
+    name = os.path.splitext(os.path.basename(case.get("file") or case.get("name")))[0]
+    failure = case.find("failure")
+    if failure is None:
+        failure = case.find("error")
+    seconds = float(case.get("time") or 0)
+    line = f"{'ok  ' if failure is None else 'FAIL'}  {name} ({seconds:.0f}s)"
+    if failure is not None:
+        message = " ".join((failure.text or failure.get("message") or "").split())
+        line += ": " + (message[:200] + "..." if len(message) > 200 else message)
+    print(line)
+EOF
+if [ "$status" -eq 0 ]; then
+  echo "flows: OK in $took ($app_id on $serial); evidence: $run"
+  exit 0
+fi
+echo "flows: FAILED in $took ($app_id on $serial); evidence: $run"
+exit 1

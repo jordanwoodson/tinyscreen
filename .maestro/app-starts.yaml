@@ -1,0 +1,20 @@
+# A fresh install starts and shows its three parts: the stream panel (its More menu),
+# the chat strip (app menu, chat tabs, chat options) and the chat input.
+# APP_ID: scripts/flows passes the installed app's id; without it, the debug build's.
+appId: ${APP_ID || 'io.github.jordanwoodson.tinyscreen.debug'}
+name: App starts with stream panel and chat
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Menu
+    timeout: 20000
+- assertVisible: DGG
+- assertVisible: Chat options
+- assertVisible: Emotes
+# The stream panel's menu exists whatever the stream is doing, and its last entry
+# needs no network.
+- tapOn: More
+- assertVisible: Open destiny.gg/bigscreen
+- pressKey: Back
+- assertNotVisible: Open destiny.gg/bigscreen

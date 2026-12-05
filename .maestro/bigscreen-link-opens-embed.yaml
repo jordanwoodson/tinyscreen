@@ -1,0 +1,22 @@
+# A destiny.gg/bigscreen#platform/id link opens that embed in place of Destiny's stream,
+# and Close Embed goes back. Whether the video then plays depends on the network, so
+# this checks the app's own state, not playback (scripts/test-playback.py covers that).
+# APP_ID: scripts/flows passes the installed app's id; without it, the debug build's.
+appId: ${APP_ID || 'io.github.jordanwoodson.tinyscreen.debug'}
+name: A bigscreen link opens an embed and Close Embed leaves it
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Menu
+    timeout: 20000
+- assertNotVisible: Close Embed
+- openLink:
+    link: https://www.destiny.gg/bigscreen#youtube/jNQXAC9IVRw
+- extendedWaitUntil:
+    visible: Close Embed
+    timeout: 15000
+- tapOn: Close Embed
+- extendedWaitUntil:
+    notVisible: Close Embed
+    timeout: 10000
