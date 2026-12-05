@@ -56,8 +56,9 @@ and stacked layouts and two-pane Settings.
   `scripts/screenshots record --reason "<why>"`. The command updates `screenshots/reference`, logs
   the author, reason and affected images in `screenshots/records.log`, and prints their names. Include
   each changed image in your report. Investigate unexpected differences. Keep the comparison tolerance
-  and test coverage intact. Use the record command for every reference update. The Claude Code hook
-  in `.claude/settings.json` rejects direct reference edits and direct Roborazzi recording.
+  and test coverage intact. Use the record command for every reference update. `scripts/screenshot-guard`
+  rejects direct reference edits and direct Roborazzi recording: it is a hook for Claude Code
+  (`.claude/settings.json`) and, through `~/.local/share/agent-hooks`, for Codex and Antigravity.
 - Tests live in `app/src/test/java/io/github/jordanwoodson/tinyscreen/screenshots` and socket fixtures
   in `app/src/test/resources/screenshots`. Robolectric leaves embedded web players, platform chat
   pages and login web pages blank. For playback and device navigation use the checks described above.
