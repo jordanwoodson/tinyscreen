@@ -116,8 +116,9 @@ record() {
   fi
 
   local who
-  # A dispatched Codex worker can inherit CLAUDECODE from its orchestrator.
+  # A worker started by another agent can inherit that agent's variables: check the worker's first.
   if [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_MANAGED_BY_NPM:-}" ]; then who="Codex"
+  elif [ -n "${ANTIGRAVITY_AGENT:-}${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then who="Antigravity"
   elif [ -n "${CLAUDECODE:-}" ]; then who="Claude Code"
   else who=$(git config user.name 2>/dev/null || id -un)
   fi
