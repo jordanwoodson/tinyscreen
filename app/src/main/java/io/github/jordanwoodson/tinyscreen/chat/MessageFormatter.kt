@@ -138,7 +138,7 @@ class MessageFormatter(
             """(?i)\b(?:https?://|www\.)[^\s<>"]+[^\s<>".,:;'!?)\]]|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|gg|tv|io|be|co|me|ly|app|dev|uk|ca|de|xyz|info|us|link|to|fm|gl|gd|cc|news|live|social|online|site)\b(?:/[^\s<>"]*[^\s<>".,:;'!?)\]])?""",
         )
         private val HASH = Regex(
-            """(^|\s)(#(kick|kick-vod|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump)/""" +
+            """(^|\s)(#(kick|kick-vod|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump|linkers)/""" +
                 """([\w\d]{3,64}/videos/\d{10,20}|[\w-]{3,64}/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[\w-]{3,64}|\w{7}/\?pub=\w{5})(?:\?t=(\d+)s?)?)\b""",
         )
         private val AMAZON_TAGS = mapOf(

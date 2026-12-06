@@ -414,6 +414,7 @@ fun platformPageUrl(embed: Embed): String? = when (embed.platform) {
     "rumble" -> "https://rumble.com/embed/${embed.id}"
     "vimeo" -> "https://vimeo.com/${embed.id}"
     "facebook" -> "https://www.facebook.com/${embed.id}"
+    "linkers" -> "https://linkers.ooo/streaming/channels/${Uri.encode(embed.id)}"
     else -> null
 }
 

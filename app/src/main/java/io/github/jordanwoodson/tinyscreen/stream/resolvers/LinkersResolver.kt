@@ -1,0 +1,60 @@
+package io.github.jordanwoodson.tinyscreen.stream.resolvers
+
+import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.net.HttpException
+import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
+import io.github.jordanwoodson.tinyscreen.player.StreamKind
+import io.github.jordanwoodson.tinyscreen.stream.Embed
+import okhttp3.HttpUrl
+import java.util.UUID
+
+/**
+ * `#linkers/channel` — linkers.ooo, the streaming site Destiny hosts from. Its embed player asks
+ * `/streaming/api/v1/bootstrap` for the channel and plays the plain HLS playlist it names; so does
+ * this. The playlist's address changes each time the streamer reconnects, which [ResolvedStream.refresh]
+ * picks up.
+ */
+class LinkersResolver : StreamResolver {
+    override val platforms = setOf("linkers")
+
+    /** The embed sends a viewer id so the site counts each viewer once; one per app run does the same. */
+    private val viewer = UUID.randomUUID().toString()
+
+    override suspend fun resolve(embed: Embed): ResolvedStream {
+        require(Embed.isValidId("linkers", embed.id)) { "Invalid Linkers channel" }
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host("linkers.ooo")
+            .addPathSegments("streaming/api/v1/bootstrap")
+            .addQueryParameter("viewer", viewer)
+            .addQueryParameter("channel", embed.id)
+            .build()
+        val body = try {
+            Http.getString(url, KickResolver.ACCEPT_JSON, okClient = Http.publicClient)
+        } catch (e: HttpException) {
+            // The site answers 404 for a channel that doesn't exist
+            if (e.code == 404) throw StreamOfflineException(embed.id) else throw e
+        }
+        checkNotChallenge(body)
+        return parseBootstrap(body, embed.id).copy(refresh = { resolve(embed) })
+    }
+
+    companion object {
+        /** The stream in a bootstrap answer; throws [StreamOfflineException] when the channel isn't live. */
+        internal fun parseBootstrap(body: String, channelId: String): ResolvedStream {
+            val channel = Http.json.parseToJsonElement(body)["channel"]
+            val playback = channel["playback"]
+            val url = playback["url"].string?.takeIf { it.startsWith("https://") }
+            if (channel["state"].string != "live" || url == null || playback["protocol"].string.let { it != null && it != "hls" }) {
+                throw StreamOfflineException(channel["name"].string ?: channelId)
+            }
+            return ResolvedStream(
+                url = url,
+                kind = StreamKind.Hls,
+                isLive = true,
+                title = channel["title"].string?.takeIf { it.isNotBlank() },
+                subtitle = "${channel["name"].string ?: channelId} · Linkers",
+            )
+        }
+    }
+}

@@ -112,6 +112,7 @@ internal val PLAYER_ORIGINS = setOf(
     "https://rumble.com",
     "https://player.vimeo.com",
     "https://player.angelthump.com",
+    "https://linkers.ooo",
 )
 
 /**

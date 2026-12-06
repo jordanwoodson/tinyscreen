@@ -37,6 +37,8 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             }
             "vimeo" -> "https://player.vimeo.com/video/$e"
             "angelthump" -> "https://player.angelthump.com/?channel=$e"
+            // The player mutes itself to autoplay unless told not to; the app's web views may play sound
+            "linkers" -> "https://linkers.ooo/streaming/embed/player/$e?autoplay=1&muted=0"
             else -> null
         }
     }
@@ -51,7 +53,7 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
 
         // Same pattern as the bigscreen page, plus youtube-live which chat also links
         private val HASH = Regex(
-            """^#(kick|kick-vod|kick-clip|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump)/""" +
+            """^#(kick|kick-vod|kick-clip|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump|linkers)/""" +
                 """([\w-]{1,64}/clips/[\w-]{1,128}|[\w\d]{3,64}/videos/\d{10,20}|[\w-]{3,64}/[\da-f-]{36}|[\w-]{3,64}|\w{7,12}/\?pub=\w{3,10})""" +
                 """(?:\?t=(\d+)s?)?(?:$|\?|&)""",
         )
@@ -63,7 +65,7 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             "facebook" -> ID_FACEBOOK.matches(id)
             "rumble" -> ID_SIMPLE.matches(id) || RUMBLE_PUB.matches(id)
             "twitch-clip" -> ID_TWITCH_CLIP.matches(id)
-            "kick", "twitch", "twitch-vod", "youtube", "vimeo", "angelthump" -> ID_SIMPLE.matches(id)
+            "kick", "twitch", "twitch-vod", "youtube", "vimeo", "angelthump", "linkers" -> ID_SIMPLE.matches(id)
             else -> false
         }
 
@@ -90,6 +92,7 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             "rumble" -> "Rumble"
             "vimeo" -> "Vimeo"
             "angelthump" -> "AngelThump"
+            "linkers" -> "Linkers"
             else -> platform.replaceFirstChar { it.uppercase() }
         }
     }

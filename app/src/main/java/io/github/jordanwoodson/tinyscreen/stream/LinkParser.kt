@@ -48,6 +48,12 @@ object LinkParser {
                 else -> null
             }
             host == "clips.twitch.tv" -> segments.firstOrNull()?.let { Embed("twitch-clip", it) }
+            // A channel page or its embed player: /streaming/channels/<channel>, /streaming/embed/player/<channel>
+            host == "linkers.ooo" -> when {
+                segments.size == 3 && segments[0] == "streaming" && segments[1] == "channels" -> Embed("linkers", segments[2])
+                segments.size == 4 && segments[0] == "streaming" && segments[1] == "embed" && segments[2] == "player" -> Embed("linkers", segments[3])
+                else -> null
+            }
             host == "rumble.com" -> when {
                 segments.size >= 2 && segments[0] == "embed" -> Embed("rumble", segments[1], start)
                 else -> null

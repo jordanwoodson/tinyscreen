@@ -454,7 +454,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     companion object {
-        private val LIVE_CHANNELS = setOf("kick", "twitch", "angelthump")
+        private val LIVE_CHANNELS = setOf("kick", "twitch", "angelthump", "linkers")
         private const val TAG = "Bigscreen"
         private const val KEY_EMBED_PLATFORM = "embedPlatform"
         private const val KEY_EMBED_ID = "embedId"

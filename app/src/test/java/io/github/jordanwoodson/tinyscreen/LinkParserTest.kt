@@ -28,6 +28,17 @@ class LinkParserTest {
     }
 
     @Test
+    fun `Linkers channels open from their hash, channel page and embed player links`() {
+        val ozma = Embed("linkers", "ozma")
+        assertEquals(ozma, LinkParser.parse("/bigscreen#linkers/ozma"))
+        assertEquals(ozma, LinkParser.parse("https://linkers.ooo/streaming/channels/ozma"))
+        assertEquals(ozma, LinkParser.parse("https://linkers.ooo/streaming/embed/player/ozma?autoplay=1"))
+        assertNull(LinkParser.parse("https://linkers.ooo/streaming"))
+        assertEquals("https://linkers.ooo/streaming/embed/player/ozma?autoplay=1&muted=0", ozma.webEmbedUrl())
+        assertEquals("https://linkers.ooo/streaming/channels/ozma", io.github.jordanwoodson.tinyscreen.ui.platformPageUrl(ozma))
+    }
+
+    @Test
     fun `parses the site's own links to past streams and videos, which leave the host off`() {
         assertEquals(Embed("youtube", "hBCB99pNG4A"), LinkParser.parse("/bigscreen#youtube/hBCB99pNG4A"))
         assertEquals(

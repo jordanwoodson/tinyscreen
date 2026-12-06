@@ -11,6 +11,8 @@ class EmbedTest {
         assertEquals(Embed("kick", "destiny"), Embed.fromHash("#kick/destiny"))
         assertEquals(Embed("twitch", "moonmoon"), Embed.fromHash("#twitch/moonmoon"))
         assertEquals(Embed("rumble", "v5qi58n"), Embed.fromHash("#rumble/v5qi58n"))
+        assertEquals(Embed("linkers", "ozma"), Embed.fromHash("#linkers/ozma"))
+        assertEquals("Linkers", Embed("linkers", "ozma").platformName)
     }
 
     @Test

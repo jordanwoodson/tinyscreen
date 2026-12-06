@@ -38,7 +38,7 @@ internal fun StreamEntry.liveEmbed(): Embed? {
     return Embed(name, identifier).takeIf { name in livePlatforms }
 }
 
-private val livePlatforms = setOf("kick", "youtube", "twitch", "rumble", "facebook", "vimeo", "angelthump")
+private val livePlatforms = setOf("kick", "youtube", "twitch", "rumble", "facebook", "vimeo", "angelthump", "linkers")
 
 internal fun StreamInfo.playableEntries(): List<StreamEntry> {
     return live.filter { it.liveEmbed() != null }
