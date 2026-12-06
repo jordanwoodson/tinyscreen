@@ -25,6 +25,11 @@ sealed interface ChatTab {
         override val key = "dgg"
     }
 
+    /** Synchronized historical DGG chat replay for a Destiny VOD whose start time is known. */
+    data class VodReplay(val vodStartMs: Long) : ChatTab {
+        override val key = "vod-replay:$vodStartMs"
+    }
+
     data class Platform(
         /** kick, youtube, twitch, rumble or facebook. */
         val platform: String,
@@ -75,8 +80,10 @@ object PlatformChats {
         content: Content,
         found: Map<ChatLookup, ChatLookupResult>,
         options: ChatTabOptions = ChatTabOptions(),
+        vodStartMs: Long? = null,
     ): ChatTabs {
         val tabs = mutableListOf<ChatTab>(ChatTab.Dgg)
+        if (vodStartMs != null) tabs += ChatTab.VodReplay(vodStartMs)
         val lookups = mutableSetOf<ChatLookup>()
         fun add(tab: ChatTab.Platform?) {
             if (tab != null && tab.platform !in options.hidden && tabs.none { it.key == tab.key }) tabs += tab

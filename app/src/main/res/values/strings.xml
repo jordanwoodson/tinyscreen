@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Tinyscreen</string>
+    <string name="widget_description">Shows Destiny live status, viewers and stream title</string>
+    <string name="widget_offline">OFFLINE</string>
+    <string name="widget_default_title">Destiny is offline</string>
+    <string name="widget_default_detail">Tap to open Tinyscreen</string>
 </resources>

@@ -1,6 +1,7 @@
 package io.github.jordanwoodson.tinyscreen.player
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
@@ -16,9 +17,12 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -99,17 +103,34 @@ enum class Recovery {
 class PlayerHolder(context: Context, private val scope: CoroutineScope, private val online: StateFlow<Boolean>) {
     private val appContext = context.applicationContext
 
-    @Volatile private var currentHeaders: Map<String, String> = emptyMap()
-    @Volatile private var currentRewriter: PlaylistRewriter? = null
+    private class RewriterRef(@Volatile var value: PlaylistRewriter?)
 
-    private val httpFactory = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.MOBILE_UA)
+    @Volatile private var activeRewriterRef: RewriterRef? = null
 
-    private val dataSourceFactory = PlaylistRewritingDataSource.Factory(
-        ResolvingDataSource.Factory(DefaultDataSource.Factory(appContext, httpFactory)) { spec ->
-            val headers = currentHeaders
-            boundedRange(if (headers.isEmpty()) spec else spec.withAdditionalHeaders(headers))
-        },
-    ) { currentRewriter }
+    private val _bytesTransferred = MutableStateFlow(0L)
+    /** Total media bytes downloaded this session, for the player's data-usage readout. */
+    val bytesTransferred: StateFlow<Long> = _bytesTransferred.asStateFlow()
+
+    private val transferListener = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            if (isNetwork && bytesTransferred > 0) _bytesTransferred.value += bytesTransferred
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    }
+
+    private val httpFactory = OkHttpDataSource.Factory(Http.client)
+        .setUserAgent(Http.MOBILE_UA)
+        .setTransferListener(transferListener)
+
+    /** Per-stream data source factory so in-flight requests from a previous stream never read the next stream's headers or rewriter. */
+    private fun dataSourceFactoryFor(headers: Map<String, String>, rewriterRef: RewriterRef): DataSource.Factory =
+        PlaylistRewritingDataSource.Factory(
+            ResolvingDataSource.Factory(DefaultDataSource.Factory(appContext, httpFactory)) { spec ->
+                boundedRange(if (headers.isEmpty()) spec else spec.withAdditionalHeaders(headers))
+            },
+        ) { rewriterRef.value }
 
     /**
      * YouTube refuses open-ended ranges on the files its Android VR client hands out, and those carry
@@ -189,14 +210,45 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     private var defaultQuality = Quality.AUTO
     private var qualityPickedByHand = false
 
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private val _audioBoost = MutableStateFlow(false)
+    /** Gentle +6 dB loudness boost for quiet streams and embeds. */
+    val audioBoost: StateFlow<Boolean> = _audioBoost.asStateFlow()
+
+    fun setAudioBoost(enabled: Boolean) {
+        if (_audioBoost.value == enabled) return
+        _audioBoost.value = enabled
+        applyAudioBoost()
+    }
+
+    private fun applyAudioBoost() {
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+        if (!_audioBoost.value) return
+        val sessionId = player.audioSessionId
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        runCatching {
+            LoudnessEnhancer(sessionId).apply {
+                setTargetGain(600) // +6 dB
+                enabled = true
+                loudnessEnhancer = this
+            }
+        }
+    }
+
     var lowLatency: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            _current.value?.let { activeRewriterRef?.value = rewriterFor(it) }
+        }
 
     /** "Block ads": whether streams' playlist filters (Twitch ad stripping) run, refreshes included. */
     var blockAds: Boolean = true
         set(value) {
             field = value
             _current.value?.let {
-                currentRewriter = rewriterFor(it)
+                activeRewriterRef?.value = rewriterFor(it)
                 AdBreakMonitor.claim(adFilterFor(it))
             }
         }
@@ -235,6 +287,10 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (_audioBoost.value) applyAudioBoost()
             }
         })
         // A playback that ran out of attempts while the network was flaky gets a fresh start when it's back
@@ -281,8 +337,8 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         retries = 0
         behindLiveRetried = false
         _recovery.value = Recovery.None
-        currentHeaders = stream.headers
-        currentRewriter = rewriterFor(stream)
+        val rewriterRef = RewriterRef(rewriterFor(stream))
+        activeRewriterRef = rewriterRef
         AdBreakMonitor.claim(adFilterFor(stream))
         _current.value = stream
         if (!keepQuality) {
@@ -294,7 +350,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             if (stream.isLive) player.setPlaybackSpeed(1f)
             languages.clearStreamOverrides()
         }
-        val source = buildSource(stream)
+        val source = buildSource(stream, rewriterRef)
         player.setMediaSource(source, stream.startPositionMs)
         player.prepare()
         player.playWhenReady = playWhenReady
@@ -323,11 +379,11 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         player.stop()
         player.clearMediaItems()
         _current.value = null
-        currentRewriter = null
-        currentHeaders = emptyMap()
+        activeRewriterRef = null
     }
 
-    private fun buildSource(stream: ResolvedStream): MediaSource {
+    private fun buildSource(stream: ResolvedStream, rewriterRef: RewriterRef): MediaSource {
+        val dataSourceFactory = dataSourceFactoryFor(stream.headers, rewriterRef)
         val metadata = MediaMetadata.Builder()
             .setTitle(stream.title ?: "Tinyscreen")
             .setArtist(stream.subtitle)
@@ -400,8 +456,9 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             }
             return
         }
-        // Live streams keep trying through a dead zone; anything else gets a few attempts
-        if (!(network && stream.isLive) && retries >= MAX_RETRIES) {
+        // Live streams keep trying through a dead zone; permanent 4xx errors and VODs get a bounded number of attempts
+        val permanentClientError = isPermanentClientHttpError(error)
+        if ((!(network && stream.isLive) || permanentClientError) && retries >= MAX_RETRIES) {
             _recovery.value = Recovery.GaveUp
             return
         }
@@ -452,6 +509,11 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         // Back at the live edge after an outage, and paused stays paused
         if (stream.isLive) player.seekToDefaultPosition()
         player.prepare()
+    }
+
+    private fun isPermanentClientHttpError(error: PlaybackException): Boolean {
+        val cause = error.cause as? HttpDataSource.InvalidResponseCodeException ?: return false
+        return cause.responseCode in 400..499 && cause.responseCode != 408 && cause.responseCode != 429
     }
 
     private fun isNetworkError(error: PlaybackException): Boolean = when (error.errorCode) {

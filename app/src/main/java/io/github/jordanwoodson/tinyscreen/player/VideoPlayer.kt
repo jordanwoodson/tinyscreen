@@ -49,8 +49,11 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -78,6 +81,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -124,6 +128,7 @@ import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Scrim = Color.Black.copy(alpha = 0.45f)
 private val LiveRed = Color(0xFFE53935)
@@ -139,6 +144,7 @@ fun VideoPlayer(
     adBreak: Boolean,
     /** Null where the phone can't be turned (split-screen, large screens), which hides the button. */
     onToggleFullscreen: (() -> Unit)?,
+    onLock: (() -> Unit)? = null,
     onEnterPip: () -> Unit,
     modifier: Modifier = Modifier,
     chatVisible: Boolean? = null,
@@ -146,9 +152,16 @@ fun VideoPlayer(
     /** Opens the app menu; offered where nothing else on screen does (landscape with chat hidden). */
     onMenu: (() -> Unit)? = null,
     onReload: () -> Unit = {},
+    skippedLabel: String? = null,
+    onUndoSkip: (() -> Unit)? = null,
+    onDismissSkip: (() -> Unit)? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsFocused by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf(false) }
+    var showUnlockHint by remember { mutableStateOf(false) }
+    var holding2x by remember { mutableStateOf(false) }
+    var speedBeforeHold by remember { mutableFloatStateOf(1f) }
     val state = rememberPlayerUiState(holder.player, progress = controlsVisible)
     val scope = rememberCoroutineScope()
     var zoomed by remember { mutableStateOf(false) }
@@ -157,6 +170,20 @@ fun VideoPlayer(
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     var gestureLevel by remember { mutableStateOf<Pair<ImageVector, Float>?>(null) }
     var interactionTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isFullscreen) { if (!isFullscreen) locked = false }
+    LaunchedEffect(showUnlockHint) {
+        if (showUnlockHint) {
+            delay(2_500)
+            showUnlockHint = false
+        }
+    }
+    LaunchedEffect(skippedLabel) {
+        if (skippedLabel != null) {
+            delay(5_000)
+            onDismissSkip?.invoke()
+        }
+    }
 
     fun poke() {
         interactionTick++
@@ -202,15 +229,39 @@ fun VideoPlayer(
                 role = Role.Button
                 onClick(label = "Show player controls") { poke(); true }
             } else Modifier)
-            .pointerInput(Unit) {
+            .pointerInput(locked) {
                 // A tap acts at once: waiting to see whether a second one follows (as onDoubleTap does)
                 // delays every show and hide of the controls. A second tap in the same third of the
                 // video takes back what the first did and seeks or pauses; further taps keep seeking.
                 detectTapGestures(
+                    onPress = {
+                        if (!locked && !inPip && state.canSeek && state.isPlaying) {
+                            val job = scope.launch {
+                                delay(380)
+                                speedBeforeHold = holder.player.playbackParameters.speed
+                                holder.player.setPlaybackSpeed(2f)
+                                holding2x = true
+                            }
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                job.cancel()
+                                if (holding2x) {
+                                    holding2x = false
+                                    holder.player.setPlaybackSpeed(speedBeforeHold)
+                                }
+                            }
+                        }
+                    },
                     onTap = { offset ->
+                        if (locked) {
+                            showUnlockHint = true
+                            return@detectTapGestures
+                        }
                         val now = SystemClock.uptimeMillis()
                         val zone = (offset.x / (size.width / 3f)).toInt().coerceIn(0, 2)
-                        val again = (state.canSeek || state.isLive) && zone == taps.zone &&
+                        val zoneActionable = zone == 1 || state.canSeek
+                        val again = zoneActionable && zone == taps.zone &&
                             now - taps.at <= viewConfiguration.doubleTapTimeoutMillis
                         taps.at = now
                         taps.zone = zone
@@ -230,7 +281,7 @@ fun VideoPlayer(
                                 holder.player.seekForward(); taps.seeked += 10; seekFeedback = "+${taps.seeked}s"
                             }
                             else -> {
-                                if (state.isPlaying) holder.player.pause() else holder.resume()
+                                if (state.playWhenReady) holder.player.pause() else holder.resume()
                                 // A third tap starts over instead of toggling again
                                 taps.zone = -1
                             }
@@ -238,13 +289,15 @@ fun VideoPlayer(
                     },
                 )
             }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom > 1.08f) zoomed = true else if (zoom < 0.92f) zoomed = false
+            .pointerInput(locked) {
+                if (!locked) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        if (zoom > 1.08f) zoomed = true else if (zoom < 0.92f) zoomed = false
+                    }
                 }
             }
             .then(
-                if (isFullscreen && !inPip) {
+                if (isFullscreen && !inPip && !locked) {
                     Modifier.pointerInput(Unit) {
                         var accumulated = 0f
                         var onLeft = false
@@ -363,7 +416,41 @@ fun VideoPlayer(
             }
         }
 
-        if (!inPip) {
+        if (holding2x) {
+            Surface(
+                color = Scrim,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+            ) {
+                Text("2× speed", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+            }
+        }
+        if (skippedLabel != null && !inPip) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 52.dp),
+            ) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Skipped $skippedLabel", color = Color.White, fontSize = 12.sp)
+                    if (onUndoSkip != null) {
+                        TextButton(onClick = onUndoSkip) { Text("Undo", color = MaterialTheme.colorScheme.primary) }
+                    }
+                }
+            }
+        }
+        if (locked && showUnlockHint && !inPip) {
+            FilledTonalButton(
+                onClick = { locked = false; showUnlockHint = false; poke() },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            ) {
+                Icon(Icons.Filled.LockOpen, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unlock controls")
+            }
+        }
+
+        if (!inPip && !locked) {
             AnimatedVisibility(
                 visible = controlsVisible || !state.hasMedia,
                 enter = fadeIn(),
@@ -380,6 +467,7 @@ fun VideoPlayer(
                     onToggleChat = onToggleChat,
                     onMenu = onMenu,
                     onToggleFullscreen = onToggleFullscreen?.let { toggle -> { poke(); toggle() } },
+                    onLock = if (isFullscreen) ({ locked = true; controlsVisible = false; showUnlockHint = true }) else null,
                     onEnterPip = onEnterPip,
                     onSettings = { showSettings = true },
                     onZoom = { zoomed = !zoomed; poke() },
@@ -415,6 +503,7 @@ private fun Controls(
     onToggleChat: (() -> Unit)?,
     onMenu: (() -> Unit)?,
     onToggleFullscreen: (() -> Unit)?,
+    onLock: (() -> Unit)? = null,
     onEnterPip: () -> Unit,
     onSettings: () -> Unit,
     onZoom: () -> Unit,
@@ -477,7 +566,7 @@ private fun Controls(
                     when {
                         state.error != null -> onReload()
                         state.isEnded -> holder.resume()
-                        player.isPlaying || (player.playWhenReady && state.isBuffering) -> player.pause()
+                        player.playWhenReady -> player.pause()
                         else -> {
                             if (state.isLive && !state.atLiveEdge && state.liveOffsetMs > 60_000) holder.goLive() else holder.resume()
                         }
@@ -534,6 +623,11 @@ private fun Controls(
                 }
                 IconButton(onClick = onZoom) {
                     Icon(Icons.Filled.AspectRatio, if (zoomed) "Fit" else "Zoom", tint = if (zoomed) MaterialTheme.colorScheme.primary else Color.White)
+                }
+                if (onLock != null) {
+                    IconButton(onClick = onLock) {
+                        Icon(Icons.Filled.Lock, "Lock controls", tint = Color.White)
+                    }
                 }
                 if (onToggleFullscreen != null) {
                     IconButton(onClick = onToggleFullscreen) {
@@ -614,6 +708,8 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
     val qualities by holder.qualities.collectAsState()
     val selected by holder.selectedQuality.collectAsState()
     val audioOnly by holder.audioOnly.collectAsState()
+    val audioBoost by holder.audioBoost.collectAsState()
+    val bytesTransferred by holder.bytesTransferred.collectAsState()
     val active by holder.activeQuality.collectAsState()
     val sleepAt by holder.sleepTimerEndsAt.collectAsState()
     val sleepMinutes by holder.sleepTimerMinutes.collectAsState()
@@ -700,6 +796,13 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                     trailingContent = { Switch(checked = audioOnly, onCheckedChange = { holder.setAudioOnly(it) }) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.GraphicEq, null) },
+                    headlineContent = { Text("Volume boost") },
+                    supportingContent = { Text("Boosts quiet streams and embeds (+6 dB)") },
+                    trailingContent = { Switch(checked = audioBoost, onCheckedChange = { holder.setAudioBoost(it) }) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
                 SheetRow(
                     Icons.Filled.Timer,
                     "Sleep timer",
@@ -717,6 +820,12 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                             if (fmt.bitrate > 0) append("  ·  ${"%.1f".format(fmt.bitrate / 1_000_000f)} Mbps")
                         }
                         if (state.isLive && state.liveOffsetMs != C.TIME_UNSET) append("  ·  ${"%.1f".format(state.liveOffsetMs / 1000f)}s behind live")
+                        if (bytesTransferred > 0) {
+                            val mb = bytesTransferred / (1024f * 1024f)
+                            if (isNotEmpty()) append("  ·  ")
+                            append(if (mb >= 1024f) "${"%.2f".format(mb / 1024f)} GB" else "${"%.1f".format(mb)} MB")
+                            append(" used")
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

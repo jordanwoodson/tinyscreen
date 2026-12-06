@@ -13,9 +13,12 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
+import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
+import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.stream.StreamInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,9 +49,22 @@ class ChatNotifications(
     @Volatile private var inForeground = false
 
     @Volatile var inPip = false
+        set(value) {
+            val wasPip = field
+            field = value
+            if (wasPip && !value && inForeground) notifier.clearMentions()
+        }
     private val away get() = !inForeground || inPip
     private var started = false
     private var observingChat = false
+
+    fun onDismissed(whisperFrom: String?) {
+        if (whisperFrom != null) notifier.clearWhisper(whisperFrom) else notifier.clearMentions()
+    }
+
+    fun onDirectReplySent(toNick: String, me: String?, text: String) {
+        notifier.appendOutgoingWhisper(toNick, me, text)
+    }
 
     @Synchronized
     private fun deliver(account: Long, alert: ChatAlert, me: String?) {
@@ -65,6 +81,7 @@ class ChatNotifications(
                 inForeground = true
                 JOB_IDS.forEach { jobs.cancel(it) }
                 notifier.clearMentions()
+                notifier.clearStreamLive()
             }
 
             override fun onStop(owner: LifecycleOwner) {
@@ -73,7 +90,8 @@ class ChatNotifications(
                 val now = System.currentTimeMillis()
                 prefs.edit { putLong(KEY_AWAY_SINCE, now).putLong(KEY_WHISPERS_SINCE, now).putLong(KEY_MENTIONS_SINCE, now) }
                 val s = settings.settings.value
-                if ((s.notifyWhispers || s.notifyHighlights) && loggedIn() && notifier.canNotify()) schedule(JOB_IDS[0], FIRST_CHECK_MS)
+                val wantsChat = (s.notifyWhispers || s.notifyHighlights) && loggedIn()
+                if ((wantsChat || s.notifyStreamLive) && notifier.canNotify()) schedule(JOB_IDS[0], FIRST_CHECK_MS)
             }
         })
     }
@@ -128,19 +146,43 @@ class ChatNotifications(
 
     private suspend fun check(): Boolean {
         val s = settings.current()
-        if (!s.notifyWhispers && !s.notifyHighlights) return false
-        if (!loggedIn() || !notifier.canNotify()) return false
-        val me = prefs.getString(ChatRepository.PREF_NICK, null) ?: return false
-        if (s.notifyWhispers) runCatching { pollWhispers(s, me) }.onFailure { if (it is CancellationException) throw it }
-        if (s.notifyHighlights && s.highlightMentions) runCatching { pollMentions(s, me) }.onFailure { if (it is CancellationException) throw it }
-        return true
+        if (!s.notifyWhispers && !s.notifyHighlights && !s.notifyStreamLive) return false
+        if (!notifier.canNotify()) return false
+        val me = if (loggedIn()) prefs.getString(ChatRepository.PREF_NICK, null) else null
+        if (me != null) {
+            if (s.notifyWhispers) runCatching { pollWhispers(s, me) }.onFailure { if (it is CancellationException) throw it }
+            if (s.notifyHighlights && s.highlightMentions) runCatching { pollMentions(s, me) }.onFailure { if (it is CancellationException) throw it }
+        }
+        if (s.notifyStreamLive) {
+            runCatching { pollStreamLive() }.onFailure { if (it is CancellationException) throw it }
+        }
+        return me != null || s.notifyStreamLive
+    }
+
+    private suspend fun pollStreamLive() {
+        val body = Http.getString("https://www.destiny.gg/api/info/stream", okClient = Http.publicClient)
+        val info = runCatching { Http.json.decodeFromString(StreamInfo.serializer(), body) }.getOrNull() ?: return
+        val live = info.live
+        val wasLive = prefs.getBoolean(KEY_WAS_LIVE, false)
+        if (live.isEmpty()) {
+            if (wasLive) prefs.edit { putBoolean(KEY_WAS_LIVE, false) }
+            return
+        }
+        if (!wasLive) {
+            prefs.edit { putBoolean(KEY_WAS_LIVE, true) }
+            val primary = live.first()
+            val platform = Embed.platformName(primary.platform ?: "destiny.gg")
+            val totalViewers = live.mapNotNull { it.viewers }.takeIf { it.isNotEmpty() }?.sum()
+            if (away) notifier.showStreamLive(platform, primary.statusText, totalViewers)
+        }
     }
 
     private suspend fun pollWhispers(s: AppSettings, me: String) {
         val account = accountGeneration
         val unread = ChatApi.unreadCount() ?: return
         if (unread == 0) return
-        val since = prefs.getLong(KEY_WHISPERS_SINCE, 0)
+        // 15s clock-skew grace; ChatNotifier deduplicates any overlap within 30 minutes
+        val since = (prefs.getLong(KEY_WHISPERS_SINCE, 0) - CLOCK_SKEW_MS).coerceAtLeast(0)
         val ignored = s.ignoredUsers.mapTo(HashSet()) { it.lowercase() }
         val fresh = ChatApi.conversations()
             .filter { it.unread > 0 && !it.lastMessageFromMe && it.timestamp > since && it.username.lowercase() !in ignored }
@@ -150,7 +192,7 @@ class ChatNotifications(
 
     private suspend fun pollMentions(s: AppSettings, me: String) {
         val account = accountGeneration
-        val since = prefs.getLong(KEY_MENTIONS_SINCE, 0)
+        val since = (prefs.getLong(KEY_MENTIONS_SINCE, 0) - CLOCK_SKEW_MS).coerceAtLeast(0)
         val filter = ChatFilter.from(s, ChatUser(nick = me))
         val fresh = ChatApi.mentions(me, 10)
             .filter { it.timestamp > since && !it.nick.equals(me, ignoreCase = true) }
@@ -171,9 +213,11 @@ class ChatNotifications(
         private const val FIRST_CHECK_MS = 3 * 60_000L
         private const val CHECK_MS = 5 * 60_000L
         private const val SLOW_CHECK_MS = 15 * 60_000L
+        private const val CLOCK_SKEW_MS = 15_000L
         private const val KEY_AWAY_SINCE = "bg_away_since"
         private const val KEY_WHISPERS_SINCE = "bg_whispers_since"
         private const val KEY_MENTIONS_SINCE = "bg_mentions_since"
+        private const val KEY_WAS_LIVE = "bg_was_live"
     }
 }
 

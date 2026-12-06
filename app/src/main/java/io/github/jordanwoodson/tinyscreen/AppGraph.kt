@@ -9,6 +9,7 @@ import io.github.jordanwoodson.tinyscreen.chat.ChatNotifications
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
 import io.github.jordanwoodson.tinyscreen.net.NetworkMonitor
 import io.github.jordanwoodson.tinyscreen.player.PlayerHolder
+import io.github.jordanwoodson.tinyscreen.player.TtsAudioPlayer
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.stream.LiveRepository
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.buildStreamResolvers
@@ -28,6 +29,7 @@ class AppGraph(val app: Application) {
     val settings = SettingsRepository(app, scope)
     private val playerLazy = lazy { PlayerHolder(app, scope, network.online).also(::observePlayer) }
     val player: PlayerHolder by playerLazy
+    val ttsPlayer by lazy { TtsAudioPlayer(app) }
     private val liveLazy = lazy { LiveRepository(app, scope) }
     val live: LiveRepository by liveLazy
     val network by lazy { NetworkMonitor(app) }

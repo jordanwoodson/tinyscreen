@@ -25,10 +25,9 @@ class ContinueWatching(context: Context) {
 
     fun record(embed: Embed, title: String, positionMs: Long, ended: Boolean) {
         if (!ended && positionMs <= 0) return
-        val others = items.value.filterNot { it.platform == embed.platform && it.id == embed.id }
-        val resolvedTitle = if (title == embed.displayId) {
-            items.value.firstOrNull { it.platform == embed.platform && it.id == embed.id }?.title ?: title
-        } else title
+        val existing = items.value.firstOrNull { embed.matches(it.platform, it.id) }
+        val others = items.value.filterNot { embed.matches(it.platform, it.id) }
+        val resolvedTitle = if (title == embed.displayId) existing?.title ?: title else title
         val next = if (ended) others else listOf(RecentVod(embed.platform, embed.id, resolvedTitle, positionMs)) + others
         save(next.take(12))
     }
@@ -36,6 +35,51 @@ class ContinueWatching(context: Context) {
     fun clear() = save(emptyList())
 
     private fun save(next: List<RecentVod>) {
+        if (next == items.value) return
+        items.value = next
+        prefs.edit { putString("items", Json.encodeToString(next)) }
+    }
+}
+
+@Serializable
+data class VodBookmark(
+    val id: String,
+    val platform: String,
+    val embedId: String,
+    val title: String,
+    val positionMs: Long,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    val embed get() = Embed(platform, embedId, (positionMs / 1000).toInt())
+}
+
+/** Named VOD timestamp bookmarks saved locally on this device. */
+class VodBookmarks(context: Context) {
+    private val prefs = context.getSharedPreferences("vod_bookmarks", Context.MODE_PRIVATE)
+    private val items = MutableStateFlow(runCatching {
+        Json.decodeFromString<List<VodBookmark>>(prefs.getString("items", null) ?: "[]")
+    }.getOrDefault(emptyList()))
+    val bookmarks = items.asStateFlow()
+
+    fun add(embed: Embed, title: String, positionMs: Long, note: String = "") {
+        val clean = note.trim()
+        val entry = VodBookmark(
+            id = "${embed.platform}:${embed.id}:${System.currentTimeMillis()}",
+            platform = embed.platform,
+            embedId = embed.id,
+            title = title.ifBlank { embed.displayId },
+            positionMs = positionMs.coerceAtLeast(0),
+            note = clean,
+        )
+        save((listOf(entry) + items.value).take(50))
+    }
+
+    fun remove(id: String) = save(items.value.filterNot { it.id == id })
+
+    fun clear() = save(emptyList())
+
+    private fun save(next: List<VodBookmark>) {
         if (next == items.value) return
         items.value = next
         prefs.edit { putString("items", Json.encodeToString(next)) }

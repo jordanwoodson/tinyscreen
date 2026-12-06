@@ -19,6 +19,7 @@ class TinyscreenApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        AppShortcuts.publish(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

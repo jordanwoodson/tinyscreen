@@ -116,7 +116,7 @@ fun LoginScreen(onDone: () -> Unit) {
                     confirmReset = false
                     loading = true
                     status = null
-                    WebViewCookieJar.clearAll {
+                    graph.chat.logout(clearThirdPartyCookies = true) {
                         webView.post { webView.loadUrl("https://www.destiny.gg/login") }
                     }
                 }) { Text("Reset") }

@@ -41,7 +41,8 @@ class MessageFormatter(
         for (m in URL.findAll(text)) {
             if (m.range.first > last) segments += Segment.Text(text.substring(last, m.range.first))
             val rawUrl = m.value
-            val url = withAmazonTag(if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl")
+            val hasScheme = rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)
+            val url = withAmazonTag(if (hasScheme) rawUrl else "https://$rawUrl")
             segments += Segment.Link(url, displayUrl(url), LinkParser.fromUrl(url)?.takeIf { it.webEmbedUrl() != null || it.platform == "kick-vod" })
             last = m.range.last + 1
         }

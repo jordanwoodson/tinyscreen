@@ -20,6 +20,7 @@ data class ChatFilter(
     val ignored: Set<String> = emptySet(),
     val hideIgnoredMentions: Boolean = false,
     val hideNsfw: Boolean = false,
+    val hideNsfl: Boolean = false,
     val showRemoved: Boolean = false,
     val highlights: HighlightRules = HighlightRules(),
 ) {
@@ -30,12 +31,13 @@ data class ChatFilter(
 
     fun isOwn(line: ChatLine.User): Boolean = meKey != null && line.user.key == meKey
 
-    /** Hidden whatever happens later: ignored authors, mentions of ignored users, NSFW links. */
+    /** Hidden whatever happens later: ignored authors, mentions of ignored users, NSFW/NSFL links. */
     fun hidesText(line: ChatLine.User): Boolean = when {
         isOwn(line) -> false
         line.user.key in ignored -> true
         ignoredMention?.containsMatchIn(line.raw) == true -> true
-        hideNsfw && (line.linkTag == LinkTag.Nsfw || line.linkTag == LinkTag.Nsfl) -> true
+        hideNsfw && line.linkTag == LinkTag.Nsfw -> true
+        hideNsfl && line.linkTag == LinkTag.Nsfl -> true
         else -> false
     }
 
@@ -45,6 +47,7 @@ data class ChatFilter(
             ignored = s.ignoredUsers.mapTo(HashSet()) { it.lowercase() },
             hideIgnoredMentions = s.hideIgnoredMentions,
             hideNsfw = s.hideNsfw,
+            hideNsfl = s.hideNsfl,
             showRemoved = s.showRemoved,
             highlights = HighlightRules.from(s, me),
         )
@@ -63,8 +66,15 @@ data class HighlightRules(
 ) {
     private val self: Regex? by lazy { meNick?.let { Regex("\\b${Regex.escape(it)}\\b", RegexOption.IGNORE_CASE) } }
     private val wordRegex: Regex? by lazy {
-        words.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
-            ?.let { w -> Regex("\\b(?:${w.joinToString("|") { Regex.escape(it) }})\\b", RegexOption.IGNORE_CASE) }
+        words.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { w ->
+            val parts = w.map { term ->
+                val esc = Regex.escape(term)
+                val prefix = if (term.first().isLetterOrDigit() || term.first() == '_') "\\b" else "(?:^|(?<=\\s))"
+                val suffix = if (term.last().isLetterOrDigit() || term.last() == '_') "\\b" else "(?=$|\\s|[.,!?:;])"
+                "$prefix$esc$suffix"
+            }
+            Regex(parts.joinToString("|"), RegexOption.IGNORE_CASE)
+        }
     }
     private val nickKeys: Set<String> by lazy { nicks.mapTo(HashSet()) { it.lowercase() } }
 
@@ -108,8 +118,24 @@ data class Censors(
     val until: Map<String, Long> = emptyMap(),
     val revealedUntil: Map<String, Long> = emptyMap(),
 ) {
-    fun censor(nickKey: String, at: Long): Censors =
-        copy(until = until + (nickKey to maxOf(at, until[nickKey] ?: Long.MIN_VALUE)))
+    fun censor(nickKey: String, at: Long): Censors {
+        val next = until + (nickKey to maxOf(at, until[nickKey] ?: Long.MIN_VALUE))
+        val pruned = if (next.size > MAX_ENTRIES) {
+            next.entries.sortedByDescending { it.value }.take(MAX_ENTRIES).associate { it.key to it.value }
+        } else {
+            next
+        }
+        val prunedRevealed = if (revealedUntil.size > MAX_ENTRIES) {
+            revealedUntil.filterKeys { it in pruned }
+        } else {
+            revealedUntil
+        }
+        return copy(until = pruned, revealedUntil = prunedRevealed)
+    }
+
+    companion object {
+        private const val MAX_ENTRIES = 500
+    }
 
     fun reveal(nickKey: String): Censors =
         until[nickKey]?.let { copy(revealedUntil = revealedUntil + (nickKey to it)) } ?: this

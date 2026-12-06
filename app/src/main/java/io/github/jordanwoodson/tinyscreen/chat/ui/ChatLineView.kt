@@ -3,6 +3,7 @@ package io.github.jordanwoodson.tinyscreen.chat.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Icon
@@ -32,8 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -63,6 +68,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
@@ -120,7 +126,10 @@ data class LineContext(
     val formatEmbeds: Boolean,
     val tags: Map<String, Color>,
     val spotlights: Set<String>,
-    val focused: String?,
+    val focused: Set<String> = emptySet(),
+    val blurTaggedLinks: Boolean = false,
+    val inlineLinkPreviews: Boolean = false,
+    val playingTtsUrl: String? = null,
 )
 
 data class LineActions(
@@ -131,6 +140,12 @@ data class LineActions(
     val onEvent: (PaidEvent) -> Unit,
     /** Long-press on a message: reply, copy, spotlight. */
     val onMessageMenu: (ChatLine.User) -> Unit = {},
+    /** Swipe-right quick reply on a chat message. */
+    val onQuickReply: (String) -> Unit = {},
+    /** Direct image link tapped: open in-app lightbox. */
+    val onImage: ((String) -> Unit)? = null,
+    /** Play or stop a donation's TTS audio clip. */
+    val onPlayTts: ((String) -> Unit)? = null,
 )
 
 
@@ -194,7 +209,13 @@ fun ChatLineView(
                 style = TextStyle(color = ChatColors.Text, fontSize = ctx.fontSize, fontStyle = FontStyle.Italic),
             )
         }
-        is ChatLine.Event -> EventCard(line.event, ctx, onClick = { actions.onEvent(line.event) }, onUrl = actions.onUrl)
+        is ChatLine.Event -> EventCard(
+            event = line.event,
+            ctx = ctx,
+            onClick = { actions.onEvent(line.event) },
+            onUrl = actions.onUrl,
+            onPlayTts = actions.onPlayTts,
+        )
     }
 }
 
@@ -215,7 +236,9 @@ private fun UserLine(
     val currentActions by rememberUpdatedState(actions)
     val tag = ctx.tags[line.user.key]
     val spotlit = line.hash.isNotEmpty() && line.hash in ctx.spotlights
-    val dimmed = ctx.focused != null && line.user.key != ctx.focused && ctx.focused !in line.mentions
+    val dimmed = ctx.focused.isNotEmpty() && line.user.key !in ctx.focused && line.mentions.none { it in ctx.focused }
+    var tagRevealed by remember(line.key) { mutableStateOf(false) }
+    val blurLinks = ctx.blurTaggedLinks && line.linkTag != null && !tagRevealed
     val ownBackground = MaterialTheme.colorScheme.surfaceContainer
     val bg = when {
         line.whisper -> ownBackground
@@ -265,13 +288,37 @@ private fun UserLine(
                 own || highlighted -> SpanStyle(color = ChatColors.Bright)
                 else -> SpanStyle(color = ChatColors.Text)
             }.let { if (line.action) it.copy(fontStyle = FontStyle.Italic) else it }
-            withStyle(base) { appendSegments(line.segments, ctx, actions, line.linkTag) }
+            withStyle(base) { appendSegments(line.segments, ctx, actions, line.linkTag, blurLinks = blurLinks, onRevealTag = { tagRevealed = true }) }
         }
     }
-    Row(
+    val previewYoutube = remember(line.key, ctx.inlineLinkPreviews, blurLinks, censored) {
+        if (!ctx.inlineLinkPreviews || blurLinks || censored) null
+        else line.segments.firstNotNullOfOrNull { seg ->
+            when (seg) {
+                is Segment.Link -> seg.embed?.takeIf { it.platform == "youtube" }
+                is Segment.HashLink -> seg.embed.takeIf { it.platform == "youtube" }
+                else -> null
+            }
+        }
+    }
+    Column(
         Modifier
             .fillMaxWidth()
             .pointerInput(Unit) { detectTapGestures(onLongPress = { currentActions.onMessageMenu(currentLine) }) }
+            .pointerInput(Unit) {
+                var drag = 0f
+                var triggered = false
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f; triggered = false },
+                    onHorizontalDrag = { _, amount ->
+                        if (amount > 0) drag += amount else drag = 0f
+                        if (!triggered && drag > 56.dp.toPx()) {
+                            triggered = true
+                            currentActions.onQuickReply(currentLine.user.nick)
+                        }
+                    },
+                )
+            }
             // The same menu for TalkBack and keyboards, which can't make the touch gesture above
             .semantics { onLongClick(label = "Message options") { currentActions.onMessageMenu(currentLine); true } }
             .background(bg)
@@ -303,6 +350,9 @@ private fun UserLine(
                 },
             ),
         )
+        if (previewYoutube != null) {
+            InlineYouTubePreview(videoId = previewYoutube.id, onClick = { actions.onEmbed(previewYoutube) })
+        }
     }
 }
 
@@ -311,6 +361,8 @@ private fun AnnotatedString.Builder.appendSegments(
     ctx: LineContext,
     actions: LineActions,
     tag: LinkTag?,
+    blurLinks: Boolean = false,
+    onRevealTag: (() -> Unit)? = null,
 ) {
     for (s in segments) {
         when (s) {
@@ -323,13 +375,36 @@ private fun AnnotatedString.Builder.appendSegments(
                 LinkAnnotation.Clickable("hash:${s.embed.hash}", TextLinkStyles(SpanStyle(color = ChatColors.Link))) { actions.onEmbed(s.embed) },
             ) { append(s.text) }
             is Segment.Link -> {
+                if (blurLinks && onRevealTag != null) {
+                    val label = when (tag) {
+                        LinkTag.Nsfl -> "[NSFL link — tap to reveal]"
+                        LinkTag.Nsfw -> "[NSFW link — tap to reveal]"
+                        LinkTag.Spoilers -> "[Spoiler link — tap to reveal]"
+                        null -> "[Hidden link — tap to reveal]"
+                    }
+                    val style = SpanStyle(
+                        color = when (tag) {
+                            LinkTag.Nsfl -> ChatColors.Nsfl
+                            LinkTag.Nsfw -> ChatColors.Nsfw
+                            LinkTag.Spoilers -> ChatColors.Spoilers
+                            null -> ChatColors.Link
+                        },
+                        fontWeight = FontWeight.Medium,
+                    )
+                    withLink(LinkAnnotation.Clickable("reveal-link:${s.url}", TextLinkStyles(style)) { onRevealTag() }) { append(label) }
+                    continue
+                }
                 val decoration = when (tag) {
                     LinkTag.Nsfw -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Nsfw.copy(alpha = 0.15f))
                     LinkTag.Nsfl -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Nsfl.copy(alpha = 0.15f))
                     LinkTag.Spoilers -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Spoilers.copy(alpha = 0.15f))
                     null -> SpanStyle(color = ChatColors.Link)
                 }
-                withLink(LinkAnnotation.Clickable("url:${s.url}", TextLinkStyles(decoration)) { actions.onUrl(s.url) }) { append(s.display) }
+                val onLinkTap: () -> Unit = {
+                    val imageHandler = actions.onImage
+                    if (imageHandler != null && isDirectImageUrl(s.url)) imageHandler(s.url) else actions.onUrl(s.url)
+                }
+                withLink(LinkAnnotation.Clickable("url:${s.url}", TextLinkStyles(decoration)) { onLinkTap() }) { append(s.display) }
                 if (s.embed != null && ctx.formatEmbeds) {
                     append(" ")
                     withLink(LinkAnnotation.Clickable("embed:${s.embed.hash}", TextLinkStyles(SpanStyle())) { actions.onEmbed(s.embed) }) {
@@ -441,7 +516,13 @@ fun eventColor(event: PaidEvent): Color = when {
 }
 
 @Composable
-fun EventCard(event: PaidEvent, ctx: LineContext, onClick: () -> Unit, onUrl: ((String) -> Unit)? = null) {
+fun EventCard(
+    event: PaidEvent,
+    ctx: LineContext,
+    onClick: () -> Unit,
+    onUrl: ((String) -> Unit)? = null,
+    onPlayTts: ((String) -> Unit)? = null,
+) {
     val color = eventColor(event)
     Column(
         Modifier
@@ -457,7 +538,25 @@ fun EventCard(event: PaidEvent, ctx: LineContext, onClick: () -> Unit, onUrl: ((
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(if (event.type == "DONATION") Icons.Filled.Star else Icons.Filled.Tv, null, tint = color, modifier = Modifier.size(16.dp))
-            Text(event.title, color = ChatColors.Bright, fontSize = ctx.fontSize, fontWeight = FontWeight.Medium)
+            Text(event.title, color = ChatColors.Bright, fontSize = ctx.fontSize, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            val audio = event.audioUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            if (audio != null && onPlayTts != null) {
+                val playing = ctx.playingTtsUrl == audio
+                Row(
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button) { onPlayTts(audio) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (playing) "Stop TTS" else "Play TTS", tint = color, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (playing) "Stop" else "TTS", color = ChatColors.Bright, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        event.board?.let { board ->
+            VestaboardGrid(board, Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
         }
         val body = listOfNotNull(event.subtitle, event.message).joinToString("\n")
         if (body.isNotBlank()) {
@@ -478,6 +577,15 @@ fun EventCard(event: PaidEvent, ctx: LineContext, onClick: () -> Unit, onUrl: ((
 
 fun tagColors(tagged: Set<String>): Map<String, Color> = tagged.mapNotNull { entry ->
     val nick = entry.substringBefore('=').lowercase()
-    val color = ChatRepository.TAG_COLORS[entry.substringAfter('=', "").lowercase()] ?: return@mapNotNull null
+    val colorName = entry.substringAfter('=', "").substringBefore('|').lowercase()
+    val color = ChatRepository.TAG_COLORS[colorName] ?: return@mapNotNull null
     nick to Color(color)
+}.toMap()
+
+fun tagNotes(tagged: Set<String>): Map<String, String> = tagged.mapNotNull { entry ->
+    val rest = entry.substringAfter('=', "")
+    if ('|' !in rest) return@mapNotNull null
+    val note = rest.substringAfter('|').trim()
+    if (note.isEmpty()) return@mapNotNull null
+    entry.substringBefore('=').lowercase() to note
 }.toMap()

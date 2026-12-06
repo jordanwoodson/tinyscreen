@@ -4,12 +4,14 @@ import android.content.Context
 import android.util.Log
 import io.github.jordanwoodson.tinyscreen.net.Http
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -30,6 +32,7 @@ import kotlin.random.Random
  * message type is cached so the UI has data before the socket connects.
  */
 class LiveRepository(context: Context, private val scope: CoroutineScope) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("live_cache", Context.MODE_PRIVATE)
     private val json = Http.json
 
@@ -132,7 +135,7 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 scope.launch {
                     if (socket !== webSocket) return@launch
-                    handle(text)
+                    handle(webSocket, text)
                 }
             }
 
@@ -161,44 +164,81 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun handle(text: String) {
-        val message = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-        val type = message["type"]?.jsonPrimitive?.content ?: return
-        if (type == "me") {
-            canReportWatching = true
-            sendWatching()
-            return
-        }
-        val data = message["data"] ?: return
-        if (apply(type, data)) {
-            prefs.edit().putString(type, data.toString()).apply()
+    private suspend fun handle(webSocket: WebSocket, text: String) {
+        val parsed = withContext(Dispatchers.Default) {
+            val message = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@withContext null
+            val type = message["type"]?.jsonPrimitive?.content ?: return@withContext null
+            if (type == "me") return@withContext ParsedLive.Me
+            val data = message["data"] ?: return@withContext null
+            decode(type, data)?.let { ParsedLive.Data(type, data.toString(), it) }
+        } ?: return
+        if (socket !== webSocket) return
+        when (parsed) {
+            ParsedLive.Me -> {
+                canReportWatching = true
+                sendWatching()
+            }
+            is ParsedLive.Data -> {
+                commit(parsed.value)
+                prefs.edit().putString(parsed.type, parsed.rawData).apply()
+                if (parsed.type == T_STREAM_INFO) {
+                    io.github.jordanwoodson.tinyscreen.widget.TinyscreenWidget.updateAll(appContext)
+                }
+            }
         }
     }
 
-    private fun apply(type: String, data: JsonElement): Boolean = runCatching {
+    private sealed interface ParsedLive {
+        data object Me : ParsedLive
+        class Data(val type: String, val rawData: String, val value: Any) : ParsedLive
+    }
+
+    private fun decode(type: String, data: JsonElement): Any? = runCatching {
         when (type) {
-            T_STREAM_INFO -> _streamInfo.value = json.decodeFromJsonElement(StreamInfo.serializer(), data)
-            T_HOSTING -> _hosting.value = (data as? JsonObject)?.let { json.decodeFromJsonElement(Hosting.serializer(), it) }
-            T_EMBEDS -> _embeds.value = json.decodeFromJsonElement(ListSerializer(TopEmbed.serializer()), data)
-                .sortedByDescending { it.count }
-            T_BANNED -> _banned.value = json.decodeFromJsonElement(ListSerializer(BannedEmbed.serializer()), data)
-            T_VODS -> {
-                val vods = json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data)
-                _vods.value = vods
-                _latestVod.value = vods.firstOrNull()
-            }
-            T_VIDEOS -> _videos.value = json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data)
-            else -> return@runCatching false
+            T_STREAM_INFO -> json.decodeFromJsonElement(StreamInfo.serializer(), data)
+            T_HOSTING -> HostUpdate((data as? JsonObject)?.let { json.decodeFromJsonElement(Hosting.serializer(), it) })
+            T_EMBEDS -> EmbedsUpdate(json.decodeFromJsonElement(ListSerializer(TopEmbed.serializer()), data).sortedByDescending { it.count })
+            T_BANNED -> BannedUpdate(json.decodeFromJsonElement(ListSerializer(BannedEmbed.serializer()), data))
+            T_VODS -> VodsUpdate(json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data))
+            T_VIDEOS -> VideosUpdate(json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data))
+            else -> null
         }
-        true
     }.getOrElse {
         Log.w(TAG, "bad $type payload", it)
-        false
+        null
+    }
+
+    private class HostUpdate(val value: Hosting?)
+    private class EmbedsUpdate(val value: List<TopEmbed>)
+    private class BannedUpdate(val value: List<BannedEmbed>)
+    private class VodsUpdate(val value: List<LatestVod>)
+    private class VideosUpdate(val value: List<LatestVod>)
+
+    private fun commit(value: Any) {
+        when (value) {
+            is StreamInfo -> _streamInfo.value = value
+            is HostUpdate -> _hosting.value = value.value
+            is EmbedsUpdate -> _embeds.value = value.value
+            is BannedUpdate -> _banned.value = value.value
+            is VodsUpdate -> {
+                _vods.value = value.value
+                _latestVod.value = value.value.firstOrNull()
+            }
+            is VideosUpdate -> _videos.value = value.value
+        }
+    }
+
+    private fun apply(type: String, data: JsonElement): Boolean {
+        val decoded = decode(type, data) ?: return false
+        commit(decoded)
+        return true
     }
 
     fun bannedReason(platform: String, id: String): String? {
+        val base = Embed.basePlatform(platform)
         val hit = _banned.value.firstOrNull { b ->
-            b.platform == platform && if (platform == "youtube") b.name == id else b.name.equals(id, ignoreCase = true)
+            (b.platform == platform || b.platform == base) &&
+                if (base == "youtube") b.name == id else b.name.equals(id, ignoreCase = true)
         }
         return hit?.let { it.reason ?: "" }
     }

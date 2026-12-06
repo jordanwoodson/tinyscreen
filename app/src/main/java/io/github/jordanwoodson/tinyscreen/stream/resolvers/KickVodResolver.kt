@@ -5,6 +5,7 @@ import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl
 
 /** `#kick-vod/Channel/uuid` — destiny.gg resolves these itself (Cloudflare-proof); Kick's API is the fallback. */
@@ -16,7 +17,7 @@ class KickVodResolver : StreamResolver {
         val parts = embed.id.split('/', limit = 2)
         val (channel, uuid) = if (parts.size == 2) parts[0] to parts[1] else "destiny" to parts[0]
         var title: String? = null
-        val source = runCatching {
+        val source = try {
             val dggUrl = HttpUrl.Builder()
                 .scheme("https")
                 .host("www.destiny.gg")
@@ -26,7 +27,11 @@ class KickVodResolver : StreamResolver {
                 .build()
             val body = Http.getString(dggUrl, okClient = Http.publicClient)
             Http.json.parseToJsonElement(body)["data"]["source"].string
-        }.getOrNull() ?: run {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: run {
             val kickUrl = HttpUrl.Builder()
                 .scheme("https")
                 .host("kick.com")

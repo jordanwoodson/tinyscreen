@@ -14,11 +14,16 @@ fun interface PlaylistRewriter {
     fun rewrite(uri: Uri, playlist: String): String?
 
     fun handles(uri: Uri): Boolean = true
+
+    /** Optional one-shot pre-fetched playlist text to serve without hitting the network again. */
+    fun cached(uri: Uri): String? = null
 }
 
 /** Applies [rewriters] in order, each to the playlists it handles. */
 class ChainedRewriter(private val rewriters: List<PlaylistRewriter>) : PlaylistRewriter {
     override fun handles(uri: Uri): Boolean = rewriters.any { it.handles(uri) }
+
+    override fun cached(uri: Uri): String? = rewriters.firstNotNullOfOrNull { if (it.handles(uri)) it.cached(uri) else null }
 
     override fun rewrite(uri: Uri, playlist: String): String =
         rewriters.fold(playlist) { text, r -> if (r.handles(uri)) r.rewrite(uri, text) ?: text else text }
@@ -48,20 +53,36 @@ class PlaylistRewritingDataSource(
             return upstream.open(dataSpec)
         }
         passthrough = false
-        upstream.open(dataSpec)
-        val out = ByteArrayOutputStream()
-        val chunk = ByteArray(16 * 1024)
-        try {
-            while (true) {
-                val read = upstream.read(chunk, 0, chunk.size)
-                if (read == C.RESULT_END_OF_INPUT) break
-                out.write(chunk, 0, read)
+        val prefetched = active.cached(uri)
+        val raw = if (prefetched != null) {
+            bufferedUri = uri
+            prefetched.toByteArray(Charsets.UTF_8)
+        } else {
+            upstream.open(dataSpec)
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            var capped = false
+            try {
+                while (true) {
+                    val read = upstream.read(chunk, 0, chunk.size)
+                    if (read == C.RESULT_END_OF_INPUT) break
+                    if (out.size() + read > MAX_PLAYLIST_BYTES) {
+                        capped = true
+                        break
+                    }
+                    out.write(chunk, 0, read)
+                }
+            } finally {
+                bufferedUri = upstream.uri
+                upstream.close()
             }
-        } finally {
-            bufferedUri = upstream.uri
-            upstream.close()
+            if (capped) {
+                // Too large to be a normal playlist: reopen and stream untouched
+                passthrough = true
+                return upstream.open(dataSpec)
+            }
+            out.toByteArray()
         }
-        val raw = out.toByteArray()
         // Only text playlists are rewritten; anything else goes through byte for byte
         val bytes = if (isTextPlaylist(raw)) {
             val original = String(raw, Charsets.UTF_8)
@@ -107,6 +128,7 @@ class PlaylistRewritingDataSource(
 
     private companion object {
         val MAGIC = "#EXTM3U".toByteArray(Charsets.US_ASCII)
+        const val MAX_PLAYLIST_BYTES = 4 * 1024 * 1024
     }
 
     class Factory(

@@ -14,7 +14,11 @@ import io.github.jordanwoodson.tinyscreen.player.PlaybackCheckpoint
 import io.github.jordanwoodson.tinyscreen.player.RecentVod
 import io.github.jordanwoodson.tinyscreen.player.Recovery
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
+import io.github.jordanwoodson.tinyscreen.player.SponsorBlock
+import io.github.jordanwoodson.tinyscreen.player.SponsorSegment
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
+import io.github.jordanwoodson.tinyscreen.player.VodBookmark
+import io.github.jordanwoodson.tinyscreen.player.VodBookmarks
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.Hosting
@@ -77,6 +81,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     private val history = ContinueWatching(app)
     val recentVods = history.recent
+    private val bookmarkStore = VodBookmarks(app)
+    val vodBookmarks = bookmarkStore.bookmarks
     private var historyClearedFor: Embed? = null
     private val historyListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
@@ -87,6 +93,26 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     private val _hashEmbed = MutableStateFlow(savedEmbed())
     val hashEmbed: StateFlow<Embed?> = _hashEmbed.asStateFlow()
+
+    /** In-session embed navigation history (null represents Destiny's main stream). */
+    private val backStack = ArrayDeque<Embed?>()
+    private val forwardStack = ArrayDeque<Embed?>()
+    private val _canGoBack = MutableStateFlow(false)
+    val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
+    private val _canGoForward = MutableStateFlow(false)
+    val canGoForward: StateFlow<Boolean> = _canGoForward.asStateFlow()
+
+    /** Optional second stream shown in unfolded dual-stream mode. */
+    private val _secondaryEmbed = MutableStateFlow<Embed?>(null)
+    val secondaryEmbed: StateFlow<Embed?> = _secondaryEmbed.asStateFlow()
+
+    /** SponsorBlock segments for the active YouTube VOD and the latest auto-skip (for Undo). */
+    data class SkippedSponsor(val segment: SponsorSegment, val fromMs: Long)
+    private var sponsorSegments: List<SponsorSegment> = emptyList()
+    private val suppressedSponsors = mutableSetOf<Long>()
+    private val _skippedSponsor = MutableStateFlow<SkippedSponsor?>(null)
+    val skippedSponsor: StateFlow<SkippedSponsor?> = _skippedSponsor.asStateFlow()
+    private var sponsorJob: Job? = null
 
     /** Platform chosen for Destiny's own stream this session (Change Platform). */
     private val _currentPlatform = MutableStateFlow(saved.get<String>(KEY_PLATFORM))
@@ -146,7 +172,17 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
             combine(player.isPlaying, _playback) { playing, playback ->
                 playing && playback is Playback.Native && !playback.stream.isLive
             }.distinctUntilChanged().collectLatest { recording ->
-                if (recording) while (true) { delay(10_000); savePosition() }
+                if (recording) {
+                    var ticks = 0
+                    while (true) {
+                        delay(1_000)
+                        checkSponsorSkip()
+                        if (++ticks >= 10) {
+                            ticks = 0
+                            savePosition()
+                        }
+                    }
+                }
             }
         }
         saved.setSavedStateProvider(KEY_RESUME) {
@@ -247,7 +283,12 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
             return
         }
         val resolving = Playback.Resolving(embed)
+        val previousEmbed = (_playback.value as? Playback.Native)?.embed
+        if (previousEmbed != null && !previousEmbed.matches(embed.platform, embed.id)) {
+            player.stop()
+        }
         _playback.value = resolving
+        loadSponsorSegments(embed)
         resolveJob = viewModelScope.launch {
             val result = try {
                 val entry = (content.value as? Content.Live)?.takeIf { it.embed == embed }?.entry
@@ -310,12 +351,110 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     // --- Actions ---
 
-    fun setEmbed(embed: Embed?) {
+    fun setEmbed(embed: Embed?, recordHistory: Boolean = true) {
         linkJob?.cancel()
+        val prev = _hashEmbed.value
+        if (recordHistory && prev != embed) {
+            backStack.addLast(prev)
+            while (backStack.size > 20) backStack.removeFirst()
+            forwardStack.clear()
+            publishNavStacks()
+        }
         _hashEmbed.value = embed
         saved[KEY_EMBED_PLATFORM] = embed?.platform
         saved[KEY_EMBED_ID] = embed?.id
         saved[KEY_EMBED_START] = embed?.startSeconds
+    }
+
+    fun goBackEmbed() {
+        if (backStack.isEmpty()) return
+        val prev = backStack.removeLast()
+        forwardStack.addLast(_hashEmbed.value)
+        publishNavStacks()
+        setEmbed(prev, recordHistory = false)
+    }
+
+    fun goForwardEmbed() {
+        if (forwardStack.isEmpty()) return
+        val next = forwardStack.removeLast()
+        backStack.addLast(_hashEmbed.value)
+        publishNavStacks()
+        setEmbed(next, recordHistory = false)
+    }
+
+    private fun publishNavStacks() {
+        _canGoBack.value = backStack.isNotEmpty()
+        _canGoForward.value = forwardStack.isNotEmpty()
+    }
+
+    fun setSecondaryEmbed(embed: Embed?) {
+        _secondaryEmbed.value = embed
+    }
+
+    fun swapSecondaryEmbed() {
+        val secondary = _secondaryEmbed.value ?: return
+        val primary = content.value.embed
+        _secondaryEmbed.value = primary
+        setEmbed(secondary)
+    }
+
+    fun addBookmark(note: String = ""): Boolean {
+        val embed = content.value.embed ?: return false
+        val pos = checkpointFor(embed)?.positionMs ?: return false
+        val title = (_playback.value as? Playback.Native)?.stream?.title ?: webMedia?.title ?: titleFor(embed)
+        bookmarkStore.add(embed, title, pos, note)
+        return true
+    }
+
+    fun removeBookmark(id: String) = bookmarkStore.remove(id)
+
+    fun openBookmark(bookmark: VodBookmark) {
+        val embed = bookmark.embed
+        val active = (_playback.value as? Playback.Native)?.embed
+        if (active?.matches(embed.platform, embed.id) == true) {
+            linkJob?.cancel()
+            player.player.seekTo(bookmark.positionMs)
+            player.resume()
+        } else {
+            setEmbed(embed)
+        }
+    }
+
+    private fun loadSponsorSegments(embed: Embed) {
+        sponsorJob?.cancel()
+        sponsorSegments = emptyList()
+        suppressedSponsors.clear()
+        _skippedSponsor.value = null
+        if (embed.platform != "youtube" || !settings.value.sponsorBlock) return
+        sponsorJob = viewModelScope.launch {
+            val segments = SponsorBlock.segmentsFor(embed.id)
+            if (content.value.embed?.matches("youtube", embed.id) == true) {
+                sponsorSegments = segments
+            }
+        }
+    }
+
+    private fun checkSponsorSkip() {
+        if (!settings.value.sponsorBlock) return
+        val playback = _playback.value as? Playback.Native ?: return
+        if (playback.stream.isLive || playback.embed.platform != "youtube") return
+        val segments = sponsorSegments
+        if (segments.isEmpty()) return
+        val pos = player.player.currentPosition
+        val hit = segments.firstOrNull { pos in it.startMs until (it.endMs - 500) && it.startMs !in suppressedSponsors } ?: return
+        suppressedSponsors += hit.startMs
+        player.player.seekTo(hit.endMs)
+        _skippedSponsor.value = SkippedSponsor(hit, pos)
+    }
+
+    fun undoSponsorSkip() {
+        val skipped = _skippedSponsor.value ?: return
+        _skippedSponsor.value = null
+        player.player.seekTo(skipped.fromMs)
+    }
+
+    fun dismissSponsorNotice() {
+        _skippedSponsor.value = null
     }
 
     private fun savedEmbed(): Embed? {

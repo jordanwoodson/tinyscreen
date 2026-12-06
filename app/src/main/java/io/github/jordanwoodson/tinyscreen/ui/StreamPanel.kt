@@ -3,10 +3,12 @@ package io.github.jordanwoodson.tinyscreen.ui
 import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -33,15 +36,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
@@ -49,14 +58,19 @@ import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,8 +102,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import io.github.jordanwoodson.tinyscreen.R
+import io.github.jordanwoodson.tinyscreen.player.RecentVod
+import io.github.jordanwoodson.tinyscreen.player.VodBookmark
+import io.github.jordanwoodson.tinyscreen.player.formatDuration
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.LatestVod
+import io.github.jordanwoodson.tinyscreen.stream.LinkParser
 import io.github.jordanwoodson.tinyscreen.stream.Times
 import io.github.jordanwoodson.tinyscreen.stream.TopEmbed
 import java.text.NumberFormat
@@ -169,6 +187,12 @@ fun StreamControls(
     onTogglePlayer: () -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
+    canGoBack: Boolean = false,
+    canGoForward: Boolean = false,
+    onGoBack: () -> Unit = {},
+    onGoForward: () -> Unit = {},
+    onBookmark: (() -> Unit)? = null,
+    onWatchSecondary: (() -> Unit)? = null,
     /** In a narrow column, where buttons beside the title would squeeze it to a few words. */
     buttonsBelowTitle: Boolean = false,
     /** In portrait on a phone, start as a single compact bar that expands on tap to save vertical room for chat. */
@@ -229,6 +253,20 @@ fun StreamControls(
                             onClick = { menu = false; momentUrl()?.let(onShare) },
                         )
                     }
+                    if (onBookmark != null) {
+                        DropdownMenuItem(
+                            text = { Text("Bookmark this moment") },
+                            leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null) },
+                            onClick = { menu = false; onBookmark() },
+                        )
+                    }
+                    if (onWatchSecondary != null) {
+                        DropdownMenuItem(
+                            text = { Text("Watch in 2nd slot") },
+                            leadingIcon = { Icon(Icons.Filled.PictureInPictureAlt, null) },
+                            onClick = { menu = false; onWatchSecondary() },
+                        )
+                    }
                     platformPageUrl(embed)?.let { url ->
                         DropdownMenuItem(
                             text = { Text("Open on ${embed.platformName}") },
@@ -281,6 +319,16 @@ fun StreamControls(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (canGoBack) {
+                IconButton(onClick = onGoBack, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous stream", modifier = Modifier.size(18.dp))
+                }
+            }
+            if (canGoForward) {
+                IconButton(onClick = onGoForward, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next stream", modifier = Modifier.size(18.dp))
+                }
+            }
             if (content is Content.Embedded) {
                 IconButton(onClick = onCloseEmbed, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.Close, "Close Embed", modifier = Modifier.size(18.dp))
@@ -372,6 +420,12 @@ fun StreamControls(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 buttons(Modifier)
+                if (canGoBack) {
+                    IconButton(onClick = onGoBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous stream") }
+                }
+                if (canGoForward) {
+                    IconButton(onClick = onGoForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next stream") }
+                }
                 Spacer(Modifier.weight(1f))
                 if (collapsible) {
                     IconButton(onClick = { expanded = false }) {
@@ -389,6 +443,12 @@ fun StreamControls(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(vertical = 6.dp),
                 )
+                if (canGoBack) {
+                    IconButton(onClick = onGoBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous stream") }
+                }
+                if (canGoForward) {
+                    IconButton(onClick = onGoForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next stream") }
+                }
                 buttons(Modifier.padding(start = 8.dp))
                 if (collapsible) {
                     IconButton(onClick = { expanded = false }) {
@@ -493,6 +553,8 @@ fun BrowsePane(
     onSelect: (Embed) -> Unit,
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Long-press on an item when unfolded opens it in the secondary dual-stream slot. */
+    onSecondary: ((Embed) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val pastStreams = vods.filter { it.embedUrl != null && !it.inProgress }
@@ -508,7 +570,7 @@ fun BrowsePane(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            fun header(text: String) = item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+            fun header(text: String) = item(key = "h:$text", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                 Text(
                     text,
                     color = scheme.onSurfaceVariant,
@@ -519,11 +581,11 @@ fun BrowsePane(
             if (embeds != null) {
                 header("Top embeds")
                 if (embeds.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "empty-embeds", span = { GridItemSpan(maxLineSpan) }) {
                         Text("No Embeds", color = scheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
                     }
                 }
-                items(embeds, span = { GridItemSpan(cardSpan) }, contentType = { "embed" }) { e ->
+                items(embeds, key = { e -> "e:${e.platform}:${e.id}" }, span = { GridItemSpan(cardSpan) }, contentType = { "embed" }) { e ->
                     ShelfItem(
                         card = cards,
                         title = e.displayName,
@@ -534,13 +596,15 @@ fun BrowsePane(
                         watching = e.count,
                         selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true,
                         onClick = { onSelect(e.embed) },
+                        onLongClick = onSecondary?.let { openSecond -> { openSecond(e.embed) } },
                     )
                 }
             }
             if (pastStreams.isNotEmpty()) {
                 header("Past streams")
                 // Rows even in a wide pane: Kick gives every stream the channel's one picture
-                items(pastStreams, span = { GridItemSpan(rowSpan) }, contentType = { "vod" }) { vod ->
+                items(pastStreams, key = { vod -> "v:${vod.platform}:${vod.id ?: vod.embedUrl}" }, span = { GridItemSpan(rowSpan) }, contentType = { "vod" }) { vod ->
+                    val parsedEmbed = remember(vod.embedUrl) { vod.embedUrl?.let(LinkParser::parse) }
                     ShelfItem(
                         card = false,
                         title = vod.title ?: "Untitled stream",
@@ -552,12 +616,14 @@ fun BrowsePane(
                         platform = vod.platform,
                         titleLines = 2,
                         onClick = { vod.embedUrl?.let(onOpenLink) },
+                        onLongClick = if (onSecondary != null && parsedEmbed != null) ({ onSecondary(parsedEmbed) }) else null,
                     )
                 }
             }
             if (uploads.isNotEmpty()) {
                 header("Latest videos")
-                items(uploads, span = { GridItemSpan(cardSpan) }, contentType = { "video" }) { video ->
+                items(uploads, key = { video -> "u:${video.platform}:${video.id ?: video.embedUrl}" }, span = { GridItemSpan(cardSpan) }, contentType = { "video" }) { video ->
+                    val parsedEmbed = remember(video.embedUrl) { video.embedUrl?.let(LinkParser::parse) }
                     ShelfItem(
                         card = cards,
                         title = video.title ?: "Untitled video",
@@ -567,9 +633,113 @@ fun BrowsePane(
                         selected = video.id != null && current?.matches(video.platform ?: "youtube", video.id) == true,
                         titleLines = 2,
                         onClick = { video.embedUrl?.let(onOpenLink) },
+                        onLongClick = if (onSecondary != null && parsedEmbed != null) ({ onSecondary(parsedEmbed) }) else null,
                     )
                 }
             }
+        }
+    }
+}
+
+/** Phone-friendly modal discover sheet exposing Top Embeds, Past Streams, Latest Videos, Continue Watching and Bookmarks. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowseSheet(
+    embeds: List<TopEmbed>,
+    vods: List<LatestVod>,
+    videos: List<LatestVod>,
+    recentVods: List<RecentVod>,
+    bookmarks: List<VodBookmark>,
+    current: Embed?,
+    onSelect: (Embed) -> Unit,
+    onOpenLink: (String) -> Unit,
+    onResumeVod: (RecentVod) -> Unit,
+    onOpenBookmark: (VodBookmark) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    val filteredEmbeds = remember(embeds, q) {
+        if (q.isEmpty()) embeds else embeds.filter {
+            it.displayName.contains(q, true) || it.metadata?.title?.contains(q, true) == true || it.platform.contains(q, true)
+        }
+    }
+    val filteredVods = remember(vods, q) {
+        if (q.isEmpty()) vods else vods.filter { it.title?.contains(q, true) == true }
+    }
+    val filteredVideos = remember(videos, q) {
+        if (q.isEmpty()) videos else videos.filter { it.title?.contains(q, true) == true }
+    }
+    val filteredBookmarks = remember(bookmarks, q) {
+        if (q.isEmpty()) bookmarks else bookmarks.filter { it.title.contains(q, true) || it.note.contains(q, true) }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
+            Text("Browse", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear") } }
+                } else null,
+                placeholder = { Text("Search streams, VODs, uploads, bookmarks") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (q.isEmpty() && recentVods.isNotEmpty()) {
+                Text(
+                    "Continue watching",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    recentVods.take(6).forEach { vod ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.width(180.dp).clickable { onDismiss(); onResumeVod(vod) },
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(vod.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("${vod.embed.platformName} · ${formatDuration(vod.positionMs)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            if (filteredBookmarks.isNotEmpty()) {
+                Text(
+                    "Bookmarks",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
+                )
+                filteredBookmarks.take(5).forEach { bm ->
+                    ListItem(
+                        headlineContent = { Text(bm.note.ifBlank { bm.title }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${bm.embed.platformName} · ${formatDuration(bm.positionMs)} · ${bm.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = {
+                            IconButton(onClick = { onRemoveBookmark(bm.id) }) { Icon(Icons.Filled.Delete, "Remove bookmark") }
+                        },
+                        modifier = Modifier.clickable { onDismiss(); onOpenBookmark(bm) },
+                    )
+                }
+            }
+            BrowsePane(
+                embeds = filteredEmbeds,
+                vods = filteredVods,
+                videos = filteredVideos,
+                current = current,
+                onSelect = { onDismiss(); onSelect(it) },
+                onOpenLink = { onDismiss(); onOpenLink(it) },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
     }
 }
@@ -586,6 +756,7 @@ internal fun shelfCardColumns(width: Dp): Int = when ((width / 158.dp).toInt()) 
 }
 
 /** One thing to watch in [BrowsePane]: its picture over its name as a [card], or beside it as a row. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfItem(
     card: Boolean,
@@ -594,6 +765,7 @@ private fun ShelfItem(
     thumbnail: String?,
     platform: String?,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     live: Boolean = false,
     /** Chatters watching it, for a top embed. */
     watching: Int? = null,
@@ -609,7 +781,13 @@ private fun ShelfItem(
         .padding(vertical = 2.dp)
         .clip(shape)
         .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
-        .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+        .then(
+            if (onLongClick != null) {
+                Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Watch in 2nd slot")
+            } else {
+                Modifier.selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            },
+        )
     val name: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier) {
             platformIcon(platform ?: "")?.let {

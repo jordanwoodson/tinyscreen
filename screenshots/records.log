@@ -51,3 +51,19 @@
   changed: history_phone.png
   changed: history_unfolded.png
 
+2026-12-06T15:41Z  Antigravity (7cac0fb)
+  why: Add Browse & VODs drawer entry, embed Back/Forward history controls, and Stream live notifications setting
+  changed: blocked_cover.png
+  changed: blocked_phone-dark.png
+  changed: blocked_phone.png
+  changed: blocked_unfolded.png
+  changed: drawer_cover.png
+  changed: drawer_phone-dark.png
+  changed: drawer_phone.png
+  changed: drawer_unfolded.png
+  changed: embed_cover.png
+  changed: embed_phone-dark.png
+  changed: embed_phone.png
+  changed: embed_unfolded.png
+  changed: notification-permission_cover.png
+

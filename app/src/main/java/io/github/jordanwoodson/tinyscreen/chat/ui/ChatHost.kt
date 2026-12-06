@@ -36,6 +36,8 @@ fun ChatHost(
     onWhispers: () -> Unit,
     modifier: Modifier = Modifier,
     showUsersRequest: Int = 0,
+    toggleSearchRequest: Int = 0,
+    drawerOpen: Boolean = false,
     onEmoteTrayChanged: (Boolean) -> Unit = {},
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
@@ -57,6 +59,8 @@ fun ChatHost(
             onLogin = onLogin,
             onWhispers = onWhispers,
             showUsersRequest = showUsersRequest,
+            toggleSearchRequest = toggleSearchRequest,
+            drawerOpen = drawerOpen,
             onEmoteTrayChanged = onEmoteTrayChanged,
             modifier = modifier,
         )
@@ -101,13 +105,29 @@ private fun WebChat(onOpenEmbed: (Embed) -> Unit, onOpenUrl: (String) -> Unit, m
                 override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                     // target=_blank links: read the URL from a throwaway WebView, then route it
                     val probe = WebView(view.context)
+                    var cleaned = false
+                    val cleanup = Runnable {
+                        if (!cleaned) {
+                            cleaned = true
+                            probe.stopLoading()
+                            probe.destroy()
+                        }
+                    }
                     probe.webViewClient = object : android.webkit.WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
                             route(request.url)
-                            v.destroy()
+                            v.removeCallbacks(cleanup)
+                            cleanup.run()
+                            return true
+                        }
+
+                        override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                            v.removeCallbacks(cleanup)
+                            cleanup.run()
                             return true
                         }
                     }
+                    probe.postDelayed(cleanup, 10_000)
                     (resultMsg.obj as WebView.WebViewTransport).webView = probe
                     resultMsg.sendToTarget()
                     return true

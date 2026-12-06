@@ -98,6 +98,7 @@ class ChatAssets(context: Context) {
                     sheetWidth = img.width,
                     minimumSubTier = e.minimumSubTier,
                     twitch = e.twitch,
+                    patreon = e.patreon,
                     creator = e.creator?.takeIf { it.isNotBlank() },
                     sprite = style?.sprite?.takeIf { width < img.width },
                     restOffset = if (width < img.width) style?.restOffset ?: 0 else 0,
@@ -134,7 +135,8 @@ class ChatAssets(context: Context) {
             val v = h.toLongOrNull(16) ?: return null
             return when (h.length) {
                 6 -> 0xFF000000L or v
-                8 -> v
+                // CSS 8-digit hex is #RRGGBBAA; Android Color(Long) expects 0xAARRGGBB
+                8 -> ((v and 0xFFL) shl 24) or (v ushr 8)
                 3 -> {
                     val r = (v shr 8) and 0xF; val g = (v shr 4) and 0xF; val b = v and 0xF
                     0xFF000000L or (r * 17 shl 16) or (g * 17 shl 8) or (b * 17)

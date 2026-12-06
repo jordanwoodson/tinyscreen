@@ -7,11 +7,14 @@ import io.github.jordanwoodson.tinyscreen.net.HttpException
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -45,14 +48,18 @@ class YouTubeResolver : StreamResolver {
     )
 
     override suspend fun resolve(embed: Embed): ResolvedStream = withContext(Dispatchers.IO) {
-        val vd = visitorData ?: fetchVisitorData().also { visitorData = it }
+        var vd = visitorData ?: fetchVisitorData().also { visitorData = it }
         var firstError: Exception? = null
         for (client in CLIENTS) {
             try {
                 return@withContext resolveWith(client, embed, vd)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.d(TAG, "${client.name} can't play ${embed.id}: ${e.message}")
                 if (firstError == null) firstError = e
+                // If resolveWith cleared visitorData after LOGIN_REQUIRED, don't keep sending the rejected value
+                if (visitorData == null) vd = null
             }
         }
         throw firstError ?: IllegalStateException("YouTube didn't answer")
@@ -93,18 +100,30 @@ class YouTubeResolver : StreamResolver {
         )
     }
 
-    /** The best H.264 video up to 1080p and the best AAC audio, or the single muxed 360p file. */
-    private fun files(streaming: JsonElement?): Pair<String, String?>? {
+    /** The best H.264 video up to 1080p and the best default/original AAC audio, or the single muxed 360p file. */
+    internal fun files(streaming: JsonElement?): Pair<String, String?>? {
         val adaptive = streaming["adaptiveFormats"].array.orEmpty().filter { it["url"].string != null }
         val video = adaptive
             .filter { it["mimeType"].string.orEmpty().let { m -> m.startsWith("video/mp4") && "avc1" in m } && (it["height"].long ?: 0) <= 1080 }
             .maxByOrNull { (it["height"].long ?: 0) * 1_000_000_000 + (it["bitrate"].long ?: 0) }
-        val audio = adaptive
-            .filter { it["mimeType"].string.orEmpty().startsWith("audio/mp4") }
-            .maxByOrNull { it["bitrate"].long ?: 0 }
+        val audio = pickAudio(adaptive)
         if (video != null && audio != null) return video["url"].string!! to audio["url"].string
         val muxed = streaming["formats"].array.orEmpty().filter { it["url"].string != null }.maxByOrNull { it["height"].long ?: 0 }
         return muxed?.let { it["url"].string!! to null }
+    }
+
+    /** Prefers the original/default audio track over dubbed tracks before picking the highest bitrate. */
+    internal fun pickAudio(adaptive: List<JsonElement>): JsonElement? {
+        val candidates = adaptive.filter { it["mimeType"].string.orEmpty().startsWith("audio/mp4") }
+        if (candidates.isEmpty()) return null
+        val preferred = candidates.filter { el ->
+            val track = el["audioTrack"]
+            val isDefault = (track["audioIsDefault"] as? JsonPrimitive)?.booleanOrNull == true
+            val id = track["id"].string.orEmpty()
+            val name = track["displayName"].string.orEmpty()
+            track == null || isDefault || id.endsWith(".4") || name.contains("original", ignoreCase = true)
+        }.ifEmpty { candidates }
+        return preferred.maxByOrNull { it["bitrate"].long ?: 0 }
     }
 
     private fun context(client: Client, vd: String?): JsonObject = buildJsonObject {

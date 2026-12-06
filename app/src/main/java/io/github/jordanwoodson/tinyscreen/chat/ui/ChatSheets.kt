@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
@@ -55,8 +57,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -101,22 +106,35 @@ fun InlineEmotePanel(
     animate: Boolean,
     /** Prefixes of the emotes picked most recently, newest first. */
     recent: List<String>,
+    favorites: List<String> = emptyList(),
     onPick: (String) -> Unit,
+    onToggleFavorite: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<Emote?>(null) }
+    val favEmotes = remember(emotes, favorites, me) {
+        val byPrefix = emotes.associateBy { it.prefix }
+        favorites.mapNotNull { byPrefix[it] }.filter { me?.canUse(it) ?: (it.minimumSubTier == 0 && !it.twitch && !it.patreon) }
+    }
     // Snapshot on open so the recently-used row doesn't jump under your finger while picking
     val recents = remember(emotes) {
         val byPrefix = emotes.associateBy { it.prefix }
-        recent.mapNotNull { byPrefix[it] }.filter { me?.canUse(it) ?: (it.minimumSubTier == 0 && !it.twitch) }
+        recent.mapNotNull { byPrefix[it] }.filter { me?.canUse(it) ?: (it.minimumSubTier == 0 && !it.twitch && !it.patreon) }
     }
     val sections = remember(emotes, query) {
         val filtered = emotes.filter { query.isBlank() || it.prefix.contains(query, ignoreCase = true) }
-        val bySection = filtered.groupBy { if (it.twitch) -1 else it.minimumSubTier }
+        val bySection = filtered.groupBy {
+            when {
+                it.patreon -> -2
+                it.twitch -> -1
+                else -> it.minimumSubTier
+            }
+        }
         bySection.keys.sorted().map { tier ->
             val title = when (tier) {
+                -2 -> "Patreon"
                 -1 -> "Twitch Subscribers"
                 0 -> "All Users"
                 else -> "Tier $tier Subscribers"
@@ -181,8 +199,20 @@ fun InlineEmotePanel(
                         e.creator?.let { add("by $it") }
                         if (e.minimumSubTier > 0) add("Tier ${e.minimumSubTier}")
                         if (e.twitch) add("Twitch Sub")
+                        if (e.patreon) add("Patreon")
                     }.joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                }
+                if (onToggleFavorite != null) {
+                    val fav = e.prefix in favorites
+                    IconButton(onClick = { onToggleFavorite(e.prefix) }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (fav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            if (fav) "Remove favorite" else "Add favorite",
+                            tint = if (fav) Color(0xFFFFC531) else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 Icon(Icons.Filled.Close, "Dismiss preview", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             }
@@ -195,6 +225,12 @@ fun InlineEmotePanel(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (query.isBlank() && favEmotes.isNotEmpty()) {
+                item(key = "hFavorites", span = { GridItemSpan(maxLineSpan) }) { EmoteSectionTitle("Favorites") }
+                items(favEmotes, key = { "f" + it.prefix }) { e ->
+                    EmoteCell(e, allowed = true, scale = scale, onPick = { onPick(e.prefix) }, onDetails = { preview = e })
+                }
+            }
             if (query.isBlank() && recents.isNotEmpty()) {
                 item(key = "hRecent", span = { GridItemSpan(maxLineSpan) }) { EmoteSectionTitle("Recently used") }
                 items(recents, key = { "r" + it.prefix }) { e ->
@@ -204,7 +240,7 @@ fun InlineEmotePanel(
             sections.forEach { (_, title, list) ->
                 item(key = "h$title", span = { GridItemSpan(maxLineSpan) }) { EmoteSectionTitle(title) }
                 items(list, key = { "e" + it.prefix }) { e ->
-                    val allowed = me?.canUse(e) ?: (e.minimumSubTier == 0 && !e.twitch)
+                    val allowed = me?.canUse(e) ?: (e.minimumSubTier == 0 && !e.twitch && !e.patreon)
                     EmoteCell(e, allowed, scale, onPick = { onPick(e.prefix) }, onDetails = { preview = e })
                 }
             }
@@ -278,16 +314,19 @@ fun UserListSheet(
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val grouped = remember(users, query) {
-        val filtered = users.filter { query.isBlank() || it.nick.contains(query, ignoreCase = true) }
-        val bySection = filtered.groupBy { u ->
-            when {
-                u.isBot -> "Bot"
-                else -> SECTIONS.firstOrNull { s -> u.features.any { it in s.features } }?.title ?: "User"
+    // Group and sort thousands of connected users off the main thread
+    val grouped by produceState(initialValue = emptyList<Pair<String, List<ChatUser>>>(), users, query) {
+        value = withContext(Dispatchers.Default) {
+            val filtered = users.filter { query.isBlank() || it.nick.contains(query, ignoreCase = true) }
+            val bySection = filtered.groupBy { u ->
+                when {
+                    u.isBot -> "Bot"
+                    else -> SECTIONS.firstOrNull { s -> u.features.any { it in s.features } }?.title ?: "User"
+                }
             }
-        }
-        (SECTIONS.map { it.title } + listOf("User", "Bot")).mapNotNull { title ->
-            bySection[title]?.sortedBy { it.nick.lowercase() }?.let { title to it }
+            (SECTIONS.map { it.title } + listOf("User", "Bot")).mapNotNull { title ->
+                bySection[title]?.sortedBy { it.nick.lowercase() }?.let { title to it }
+            }
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -344,15 +383,17 @@ fun UserInfoSheet(
     inlineContent: Map<String, androidx.compose.foundation.text.InlineTextContent>,
     actions: LineActions,
     onDismiss: () -> Unit,
+    isFocused: Boolean = false,
     onFocus: () -> Unit,
     onMention: () -> Unit,
     onWhisper: () -> Unit,
     onOpenEmbed: (Embed) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
-    var info by remember { mutableStateOf<UserInfo?>(null) }
-    var notFound by remember { mutableStateOf(false) }
-    var logs by remember { mutableStateOf<List<LoggedLine>?>(null) }
+    var info by remember(nick) { mutableStateOf<UserInfo?>(null) }
+    var notFound by remember(nick) { mutableStateOf(false) }
+    var logs by remember(nick) { mutableStateOf<List<LoggedLine>?>(null) }
+    val logTimeFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val me = chat.me.value
     LaunchedEffect(nick) {
         val result = runCatching { ChatApi.userInfo(nick) }
@@ -363,6 +404,7 @@ fun UserInfoSheet(
     val user = info?.user ?: chat.users.value[nick.lowercase()] ?: ChatUser(nick = nick)
     val ignored = settings.ignoredUsers.any { it.equals(nick, ignoreCase = true) }
     val highlighted = settings.highlightNicks.any { it.equals(nick, ignoreCase = true) }
+    val tagNote = remember(settings.taggedUsers, nick) { tagNotes(settings.taggedUsers)[nick.lowercase()] }
     val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as TinyscreenApp).graph
     var modAction by remember { mutableStateOf<ModAction?>(null) }
     modAction?.let { initial ->
@@ -411,6 +453,14 @@ fun UserInfoSheet(
                 info?.age?.takeIf { it.isNotBlank() }?.let { Text("Age: $it", style = MaterialTheme.typography.bodySmall) }
                 info?.gender?.takeIf { it.isNotBlank() }?.let { Text("Gender: $it", style = MaterialTheme.typography.bodySmall) }
                 info?.bio?.takeIf { it.isNotBlank() }?.let { Text(it, modifier = Modifier.padding(vertical = 6.dp)) }
+                tagNote?.let { note ->
+                    Text(
+                        "Tag note: $note",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
 
                 // Talking to them comes first; looking them up is quieter; ignoring is set apart
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -418,7 +468,7 @@ fun UserInfoSheet(
                     if (me != null && !user.nick.equals(me.nick, true)) FilledTonalButton(onClick = onWhisper) { Text("Whisper") }
                 }
                 FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = onFocus, label = { Text("Focus") })
+                    AssistChip(onClick = onFocus, label = { Text(if (isFocused) "Unfocus" else "Focus") })
                     AssistChip(onClick = { chat.send("/stalk ${user.nick} 10"); onDismiss() }, label = { Text("Stalk") })
                     AssistChip(onClick = { chat.send("/mentions ${user.nick} 10"); onDismiss() }, label = { Text("Mentions") })
                     AssistChip(
@@ -428,6 +478,11 @@ fun UserInfoSheet(
                             }
                         },
                         label = { Text(if (highlighted) "Unhighlight" else "Highlight") },
+                    )
+                    AssistChip(
+                        onClick = { onOpenUrl("https://www.destiny.gg/u/${user.nick}") },
+                        label = { Text("Profile card") },
+                        trailingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(14.dp)) },
                     )
                     AssistChip(
                         onClick = { onOpenUrl("https://rustlesearch.dev/?username=${user.nick}&channel=Destinygg") },
@@ -473,7 +528,8 @@ fun UserInfoSheet(
             } else if (l.isEmpty()) {
                 item { Text("No messages found.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
             } else {
-                items(l) { line ->
+                items(l.indices.toList(), key = { idx -> "${l[idx].timestamp}:$idx" }) { idx ->
+                    val line = l[idx]
                     // Drawn as chat draws it: emotes, links and embeds work here too
                     val message = remember(line, user) {
                         val f = chat.formatter.format(line.text, user)
@@ -481,13 +537,13 @@ fun UserInfoSheet(
                     }
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Text(
-                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(line.timestamp)),
+                            logTimeFormat.format(Date(line.timestamp)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         // Its own 8dp inset is taken back so the text lines up with the date above
                         Box(Modifier.offset(x = (-8).dp)) {
-                            ChatLineView(message, ctx.copy(showTime = false, focused = null), actions, inlineContent, bare = true)
+                            ChatLineView(message, ctx.copy(showTime = false, focused = emptySet()), actions, inlineContent, bare = true)
                         }
                     }
                 }

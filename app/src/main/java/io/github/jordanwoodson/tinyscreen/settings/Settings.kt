@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import io.github.jordanwoodson.tinyscreen.net.Http
 import java.io.IOException
 
 /** A damaged settings file starts over from the defaults instead of crashing every launch. */
@@ -32,6 +34,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     corruptionHandler = settingsCorruptionHandler,
 )
 
+@Serializable
 enum class PlatformPreference(val label: String) {
     Auto("Automatic"),
     Kick("Kick"),
@@ -59,6 +62,7 @@ object Quality {
     }
 }
 
+@Serializable
 data class AppSettings(
     // Appearance
     val dynamicColor: Boolean = true,
@@ -84,6 +88,8 @@ data class AppSettings(
     val lowLatency: Boolean = true,
     val nativePlayer: Boolean = true,
     val adblock: Boolean = true,
+    /** Skip sponsor/self-promo/intro segments on YouTube VODs using SponsorBlock. */
+    val sponsorBlock: Boolean = true,
     // Chat
     val webChat: Boolean = false,
     val platformChatTabs: Boolean = true,
@@ -98,7 +104,11 @@ data class AppSettings(
     val highlightMentions: Boolean = true,
     val greentext: Boolean = true,
     val formatEmbedLinks: Boolean = true,
+    val inlineLinkPreviews: Boolean = false,
     val hideNsfw: Boolean = false,
+    val hideNsfl: Boolean = false,
+    /** Blur NSFW/NSFL/Spoilers links until tapped instead of hiding or showing them plain. */
+    val blurTaggedLinks: Boolean = false,
     val showJoinLeave: Boolean = false,
     val showCombos: Boolean = true,
     val highlightWords: Set<String> = emptySet(),
@@ -109,19 +119,27 @@ data class AppSettings(
     val whispersInChat: Boolean = true,
     val notifyWhispers: Boolean = false,
     val notifyHighlights: Boolean = false,
+    val notifyStreamLive: Boolean = false,
     /** Lines chat keeps while you're at the bottom; scrolled up it keeps up to [CHAT_LINES_UNPINNED]. */
     val chatLines: Int = 300,
     /** Emotes last picked from the emote picker, newest first. */
     val recentEmotes: List<String> = emptyList(),
+    /** Pinned favorite emotes shown above recents in the emote picker. */
+    val favoriteEmotes: List<String> = emptyList(),
 ) {
     /** [recentEmotes] with [prefix] moved to the front. */
     fun withRecentEmote(prefix: String): AppSettings =
         copy(recentEmotes = (listOf(prefix) + recentEmotes.filter { it != prefix }).take(RECENT_EMOTES))
 
+    /** Toggles [prefix] in [favoriteEmotes]. */
+    fun toggleFavoriteEmote(prefix: String): AppSettings =
+        copy(favoriteEmotes = if (prefix in favoriteEmotes) favoriteEmotes - prefix else (listOf(prefix) + favoriteEmotes).take(FAVORITE_EMOTES))
+
     companion object {
         val chatLineChoices = listOf(150, 300, 500, 1000)
         const val CHAT_LINES_UNPINNED = 2_000
         const val RECENT_EMOTES = 16
+        const val FAVORITE_EMOTES = 24
     }
 }
 
@@ -152,6 +170,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val lowLatency = booleanPreferencesKey("low_latency")
         val nativePlayer = booleanPreferencesKey("native_player")
         val adblock = booleanPreferencesKey("adblock")
+        val sponsorBlock = booleanPreferencesKey("sponsor_block")
         val webChat = booleanPreferencesKey("web_chat")
         val platformChatTabs = booleanPreferencesKey("platform_chat_tabs")
         val hiddenChatPlatforms = stringSetPreferencesKey("hidden_chat_platforms")
@@ -164,7 +183,10 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val highlightMentions = booleanPreferencesKey("highlight_mentions")
         val greentext = booleanPreferencesKey("greentext")
         val formatEmbedLinks = booleanPreferencesKey("format_embed_links")
+        val inlineLinkPreviews = booleanPreferencesKey("inline_link_previews")
         val hideNsfw = booleanPreferencesKey("hide_nsfw")
+        val hideNsfl = booleanPreferencesKey("hide_nsfl")
+        val blurTaggedLinks = booleanPreferencesKey("blur_tagged_links")
         val showJoinLeave = booleanPreferencesKey("show_join_leave")
         val showCombos = booleanPreferencesKey("show_combos")
         val highlightWords = stringSetPreferencesKey("highlight_words")
@@ -175,9 +197,11 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val whispersInChat = booleanPreferencesKey("whispers_in_chat")
         val notifyWhispers = booleanPreferencesKey("notify_whispers")
         val notifyHighlights = booleanPreferencesKey("notify_highlights")
+        val notifyStreamLive = booleanPreferencesKey("notify_stream_live")
         val chatLines = intPreferencesKey("chat_lines")
         /** Space-separated, which keeps the order a string set would lose. */
         val recentEmotes = stringPreferencesKey("recent_emotes")
+        val favoriteEmotes = stringPreferencesKey("favorite_emotes")
     }
 
     val settings: StateFlow<AppSettings> = store.data
@@ -209,6 +233,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             lowLatency = this[Keys.lowLatency] ?: d.lowLatency,
             nativePlayer = this[Keys.nativePlayer] ?: d.nativePlayer,
             adblock = this[Keys.adblock] ?: d.adblock,
+            sponsorBlock = this[Keys.sponsorBlock] ?: d.sponsorBlock,
             webChat = this[Keys.webChat] ?: d.webChat,
             platformChatTabs = this[Keys.platformChatTabs] ?: d.platformChatTabs,
             hiddenChatPlatforms = this[Keys.hiddenChatPlatforms] ?: d.hiddenChatPlatforms,
@@ -221,7 +246,10 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             highlightMentions = this[Keys.highlightMentions] ?: d.highlightMentions,
             greentext = this[Keys.greentext] ?: d.greentext,
             formatEmbedLinks = this[Keys.formatEmbedLinks] ?: d.formatEmbedLinks,
+            inlineLinkPreviews = this[Keys.inlineLinkPreviews] ?: d.inlineLinkPreviews,
             hideNsfw = this[Keys.hideNsfw] ?: d.hideNsfw,
+            hideNsfl = this[Keys.hideNsfl] ?: this[Keys.hideNsfw] ?: d.hideNsfl,
+            blurTaggedLinks = this[Keys.blurTaggedLinks] ?: d.blurTaggedLinks,
             showJoinLeave = this[Keys.showJoinLeave] ?: d.showJoinLeave,
             showCombos = this[Keys.showCombos] ?: d.showCombos,
             highlightWords = this[Keys.highlightWords] ?: d.highlightWords,
@@ -232,8 +260,10 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             whispersInChat = this[Keys.whispersInChat] ?: d.whispersInChat,
             notifyWhispers = this[Keys.notifyWhispers] ?: d.notifyWhispers,
             notifyHighlights = this[Keys.notifyHighlights] ?: d.notifyHighlights,
+            notifyStreamLive = this[Keys.notifyStreamLive] ?: d.notifyStreamLive,
             chatLines = this[Keys.chatLines] ?: d.chatLines,
             recentEmotes = this[Keys.recentEmotes]?.split(' ')?.filter { it.isNotEmpty() } ?: d.recentEmotes,
+            favoriteEmotes = this[Keys.favoriteEmotes]?.split(' ')?.filter { it.isNotEmpty() } ?: d.favoriteEmotes,
         )
     }
 
@@ -286,6 +316,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.lowLatency, old.lowLatency, new.lowLatency)
         putIfChanged(Keys.nativePlayer, old.nativePlayer, new.nativePlayer)
         putIfChanged(Keys.adblock, old.adblock, new.adblock)
+        putIfChanged(Keys.sponsorBlock, old.sponsorBlock, new.sponsorBlock)
         putIfChanged(Keys.webChat, old.webChat, new.webChat)
         putIfChanged(Keys.platformChatTabs, old.platformChatTabs, new.platformChatTabs)
         putIfChanged(Keys.hiddenChatPlatforms, old.hiddenChatPlatforms, new.hiddenChatPlatforms)
@@ -298,7 +329,10 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.highlightMentions, old.highlightMentions, new.highlightMentions)
         putIfChanged(Keys.greentext, old.greentext, new.greentext)
         putIfChanged(Keys.formatEmbedLinks, old.formatEmbedLinks, new.formatEmbedLinks)
+        putIfChanged(Keys.inlineLinkPreviews, old.inlineLinkPreviews, new.inlineLinkPreviews)
         putIfChanged(Keys.hideNsfw, old.hideNsfw, new.hideNsfw)
+        putIfChanged(Keys.hideNsfl, old.hideNsfl, new.hideNsfl)
+        putIfChanged(Keys.blurTaggedLinks, old.blurTaggedLinks, new.blurTaggedLinks)
         putIfChanged(Keys.showJoinLeave, old.showJoinLeave, new.showJoinLeave)
         putIfChanged(Keys.showCombos, old.showCombos, new.showCombos)
         putIfChanged(Keys.highlightWords, old.highlightWords, new.highlightWords)
@@ -309,8 +343,18 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.whispersInChat, old.whispersInChat, new.whispersInChat)
         putIfChanged(Keys.notifyWhispers, old.notifyWhispers, new.notifyWhispers)
         putIfChanged(Keys.notifyHighlights, old.notifyHighlights, new.notifyHighlights)
+        putIfChanged(Keys.notifyStreamLive, old.notifyStreamLive, new.notifyStreamLive)
         putIfChanged(Keys.chatLines, old.chatLines, new.chatLines)
         if (old.recentEmotes != new.recentEmotes) this[Keys.recentEmotes] = new.recentEmotes.joinToString(" ")
+        if (old.favoriteEmotes != new.favoriteEmotes) this[Keys.favoriteEmotes] = new.favoriteEmotes.joinToString(" ")
+    }
+
+    fun exportJson(value: AppSettings = settings.value): String = Http.json.encodeToString(AppSettings.serializer(), value)
+
+    suspend fun importJson(raw: String): Boolean {
+        val parsed = runCatching { Http.json.decodeFromString(AppSettings.serializer(), raw) }.getOrNull() ?: return false
+        update { parsed }
+        return true
     }
 
     fun launchUpdate(scope: CoroutineScope, block: (AppSettings) -> AppSettings) {

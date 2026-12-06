@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -163,6 +165,8 @@ class ChatRepository(
     val alerts: SharedFlow<Pair<Long, ChatAlert>> = _alerts.asSharedFlow()
 
     val sentHistory = ArrayDeque<String>()
+    private val _sentHistory = MutableStateFlow<List<String>>(emptyList())
+    val sentHistoryList: StateFlow<List<String>> = _sentHistory.asStateFlow()
     private val highlighters = ArrayDeque<String>()
     @Volatile private var recentHighlightersSnapshot: List<String> = emptyList()
     private var lastWhisperer: String? = null
@@ -344,6 +348,7 @@ class ChatRepository(
         socket = null
         pendingWhispers.clear()
         lastSendWasWhisper = false
+        votePending = false
         _status.value = ConnectionStatus.Disconnected
         endPoll(silent = true)
         if (!wanted) return
@@ -497,7 +502,7 @@ class ChatRepository(
                 }
             }
             "POLLSTART" -> o?.let { startPoll(it, history) }
-            "POLLSTOP" -> endPoll(silent = history)
+            "POLLSTOP" -> endPoll(silent = history, finalPayload = o)
             "VOTECAST" -> o?.let {
                 val poll = _poll.value ?: return@let
                 val vote = it["vote"].long()?.toInt() ?: return@let
@@ -803,6 +808,7 @@ class ChatRepository(
             totals = totals,
             totalVotes = o["totalvotes"].long() ?: totals.sum(),
             weighted = (o["weighted"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            hidden = (o["hidden"] as? JsonPrimitive)?.booleanOrNull ?: false,
             startedBy = o["nick"].str().orEmpty(),
             startMs = start,
             durationMs = o["time"].long() ?: 30_000,
@@ -816,10 +822,15 @@ class ChatRepository(
         if (!history) info(InfoKind.Info, "A poll has been started. Type 1 or 2 in chat to participate.")
     }
 
-    private fun endPoll(silent: Boolean) {
+    private fun endPoll(silent: Boolean, finalPayload: JsonObject? = null) {
         val poll = _poll.value ?: return
         if (poll.ended) return
-        val ended = poll.copy(ended = true, canVote = false)
+        // Hidden polls withhold counts during voting and deliver the final totals in POLLSTOP
+        val finalTotals = (finalPayload?.get("totals") as? JsonArray)?.map { it.long() ?: 0L }
+            ?.takeIf { it.size == poll.options.size } ?: poll.totals
+        val finalTotalVotes = finalPayload?.get("totalvotes").long() ?: finalTotals.sum().coerceAtLeast(poll.totalVotes)
+        val ended = poll.copy(totals = finalTotals, totalVotes = finalTotalVotes, ended = true, canVote = false)
+        votePending = false
         _poll.value = ended
         lastPoll = ended
         if (!silent && ended.totalVotes > 0) {
@@ -851,7 +862,11 @@ class ChatRepository(
     }
 
     fun dismissPoll() {
-        _poll.value = null
+        scope.launch {
+            pollHideJob?.cancel()
+            pollHideJob = null
+            _poll.value = null
+        }
     }
 
     // --- Events ---
@@ -923,11 +938,23 @@ class ChatRepository(
             val name = obj["name"].str() ?: return@mapNotNull null
             "@$name ${usd(obj["amountCents"].long() ?: 0)}"
         }.orEmpty()
+        val board = parseVestaboardGrid(o["board"] ?: o["layout"] ?: o["characters"] ?: o["design"])
         return PaidEvent(
             uuid, type, submitter?.let { usersMap[it.lowercase()] ?: ChatUser(nick = it) }, ts, expires, title,
             contributors.takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Top contributors: "), prompt,
-            null, null, null, "https://www.destiny.gg/vestaboard",
+            null, null, null, "https://www.destiny.gg/vestaboard", board = board,
         )
+    }
+
+    private fun parseVestaboardGrid(el: JsonElement?): List<List<Int>>? {
+        val rows = el as? JsonArray ?: return null
+        if (rows.size != 6) return null
+        val grid = rows.map { row ->
+            val cols = row as? JsonArray ?: return null
+            if (cols.isEmpty()) return null
+            cols.map { it.long()?.toInt() ?: 0 }
+        }
+        return grid
     }
 
     private fun usd(cents: Long) = NumberFormat.getCurrencyInstance(Locale.US).format(cents / 100.0)
@@ -1099,7 +1126,19 @@ class ChatRepository(
                 val messages = runCatching { ChatApi.inbox(visible) }.getOrNull() ?: return@launch
                 if (account != accountGeneration || visible != visibleConversation.value) return@launch
                 val loaded = messages.mapNotNullTo(HashSet()) { it.id }
-                _conversationMessages.value = messages + _conversationMessages.value.filter { it.id == null || it.id !in loaded }
+                val remaining = _conversationMessages.value.filter { local ->
+                    if (local.id != null) {
+                        local.id !in loaded
+                    } else {
+                        // Drop optimistic copy if the inbox response already returned the same sent message
+                        messages.none { remote ->
+                            remote.from.equals(local.from, ignoreCase = true) &&
+                                remote.text == local.text &&
+                                kotlin.math.abs(remote.timestamp - local.timestamp) < 60_000
+                        }
+                    }
+                }
+                _conversationMessages.value = messages + remaining
                 _conversations.value = _conversations.value.map { if (it.username.equals(visible, true)) it.copy(unread = 0) else it }
                 ChatApi.unreadCount()?.let { if (account == accountGeneration) _unreadWhispers.value = it }
             }
@@ -1188,7 +1227,8 @@ class ChatRepository(
         if (text.isEmpty()) return false
         sentHistory.remove(text)
         sentHistory.addFirst(text)
-        while (sentHistory.size > 20) sentHistory.removeLast()
+        while (sentHistory.size > 30) sentHistory.removeLast()
+        publishSentHistory()
         val errors = inputErrors
 
         val cmd = COMMAND.find(text)
@@ -1291,11 +1331,22 @@ class ChatRepository(
             }
             "TAG" -> {
                 val nick = args.getOrNull(0) ?: return info(InfoKind.Info, "Tagged: " + settings.taggedUsers.joinToString(", ").ifEmpty { "nobody" })
-                if (!validNick(nick)) return info(InfoKind.Error, "Invalid nick - /tag <nick> <color>")
+                if (!validNick(nick)) return info(InfoKind.Error, "Invalid nick - /tag <nick> <color> [note]")
                 if (nick.equals(me?.nick, ignoreCase = true)) return info(InfoKind.Error, "Cannot tag yourself")
-                val color = args.getOrNull(1)?.lowercase()?.takeIf { it in TAG_COLORS } ?: TAG_COLORS.keys.random()
-                updateSettings { s -> s.copy(taggedUsers = s.taggedUsers.filterNot { it.substringBefore('=').equals(nick, ignoreCase = true) }.toSet() + "${nick.lowercase()}=$color") }
-                info(InfoKind.Command, "Tagged $nick as $color")
+                val rawColor = args.getOrNull(1)?.lowercase()
+                val hasValidColor = rawColor != null && rawColor in TAG_COLORS
+                val color = if (hasValidColor) rawColor!! else TAG_COLORS.keys.random()
+                val note = (if (hasValidColor) args.drop(2) else args.drop(1)).joinToString(" ").replace("|", " ").trim()
+                val value = if (note.isNotEmpty()) "${nick.lowercase()}=$color|$note" else "${nick.lowercase()}=$color"
+                updateSettings { s -> s.copy(taggedUsers = s.taggedUsers.filterNot { it.substringBefore('=').equals(nick, ignoreCase = true) }.toSet() + value) }
+                info(InfoKind.Command, "Tagged $nick as $color" + if (note.isNotEmpty()) " ($note)" else "")
+            }
+            "MAXLINES" -> {
+                val n = args.firstOrNull()?.toIntOrNull()
+                    ?: return info(InfoKind.Info, "Chat history is ${settings.chatLines} lines. Usage: /maxlines <50-2000>")
+                val clamped = n.coerceIn(50, AppSettings.CHAT_LINES_UNPINNED)
+                updateSettings { it.copy(chatLines = clamped) }
+                info(InfoKind.Command, "Chat history set to $clamped lines.")
             }
             "UNTAG" -> args.firstOrNull()?.let { nick ->
                 updateSettings { s -> s.copy(taggedUsers = s.taggedUsers.filterNot { it.substringBefore('=').equals(nick, ignoreCase = true) }.toSet()) }
@@ -1435,8 +1486,23 @@ class ChatRepository(
     }
 
     private fun startPollCommand(text: String, weighted: Boolean) {
-        val usage = "Usage: /poll <question>? <option 1> or <option 2> [or <option 3> [or <option 4> ... [or <option n>]]] [<time>]."
+        val usage = "Usage: /poll [--hidden] [--weighted] <question>? <option 1> or <option 2> [or ...] [<time>]."
         var body = text.trim()
+        var isWeighted = weighted
+        var isHidden = false
+        while (true) {
+            when {
+                body.startsWith("--hidden", ignoreCase = true) -> {
+                    isHidden = true
+                    body = body.substring(8).trimStart()
+                }
+                body.startsWith("--weighted", ignoreCase = true) -> {
+                    isWeighted = true
+                    body = body.substring(10).trimStart()
+                }
+                else -> break
+            }
+        }
         if (!body.contains('?')) return info(InfoKind.Error, usage)
         var timeMs = 30_000L
         POLL_TIME.find(body)?.let { m ->
@@ -1454,7 +1520,8 @@ class ChatRepository(
             return info(InfoKind.Error, usage)
         }
         sendRaw("STARTPOLL", buildJsonObject {
-            put("weighted", weighted)
+            put("weighted", isWeighted)
+            put("hidden", isHidden)
             put("time", timeMs)
             put("question", question)
             putJsonArray("options") { options.forEach { add(JsonPrimitive(it)) } }
@@ -1504,6 +1571,13 @@ class ChatRepository(
     private fun resetAccount() {
         accountGeneration++
         inboxJob?.cancel()
+        pollHideJob?.cancel()
+        pollHideJob = null
+        votePending = false
+        lastPoll = null
+        _poll.value = _poll.value?.copy(myVote = null, canVote = !_poll.value!!.ended)
+        _censors.value = Censors()
+        _dismissedPins.value = emptySet()
         _me.value = null
         _lines.value = _lines.value.filterNot { it is ChatLine.User && it.whisper }
         _conversations.value = emptyList()
@@ -1514,12 +1588,13 @@ class ChatRepository(
         _whisperNotice.value = null
         pendingWhispers.clear()
         sentHistory.clear()
+        publishSentHistory()
         lastWhisperer = null
         lastSendWasWhisper = false
         _muteEndsAt.value = null
         highlighters.clear()
         recentHighlightersSnapshot = emptyList()
-        prefs.edit().remove(PREF_NICK).remove("pre_login_text").apply()
+        prefs.edit().remove(PREF_NICK).remove("pre_login_text").remove("dismissed_pins").remove(PREF_SENT_HISTORY).apply()
         onAccountReset()
     }
 
@@ -1561,13 +1636,20 @@ class ChatRepository(
     }
 
     fun dismissPin(uuid: String) {
-        _dismissedPins.value = _dismissedPins.value + uuid
-        prefs.edit().putStringSet("dismissed_pins", _dismissedPins.value).apply()
+        val next = (_dismissedPins.value + uuid).toList().takeLast(50).toSet()
+        _dismissedPins.value = next
+        prefs.edit().putStringSet("dismissed_pins", next).apply()
     }
 
     fun showPin(uuid: String) {
         _dismissedPins.value = _dismissedPins.value - uuid
         prefs.edit().putStringSet("dismissed_pins", _dismissedPins.value).apply()
+    }
+
+    private fun publishSentHistory() {
+        val list = sentHistory.toList()
+        _sentHistory.value = list
+        prefs.edit().putString(PREF_SENT_HISTORY, json.encodeToString(ListSerializer(String.serializer()), list)).apply()
     }
 
     // --- Helpers ---
@@ -1578,6 +1660,15 @@ class ChatRepository(
     private fun fmt(n: Int) = NumberFormat.getIntegerInstance().format(n)
 
     init {
+        // Restore persisted input history
+        prefs.getString(PREF_SENT_HISTORY, null)?.let { raw ->
+            runCatching {
+                json.decodeFromString(ListSerializer(String.serializer()), raw)
+            }.getOrNull()?.take(30)?.let { list ->
+                sentHistory.addAll(list)
+                _sentHistory.value = list
+            }
+        }
         // Last in the class, so everything it touches is initialised before it runs
         scope.launch { assets.emotes.drop(1).collect { reformatLines() } }
     }
@@ -1587,6 +1678,7 @@ class ChatRepository(
         const val WS_URL = "wss://chat.destiny.gg/ws"
         const val PREFS = "chat"
         const val PREF_NICK = "last_nick"
+        private const val PREF_SENT_HISTORY = "sent_history"
         private val SLASH_WORD = Regex("^/\\w+ ")
         private val COMMAND = Regex("^/([a-z0-9]+)\\s?", RegexOption.IGNORE_CASE)
         private val NICK = Regex("^\\w{3,20}$")
@@ -1647,7 +1739,7 @@ class ChatRepository(
 
         val USER_COMMANDS = listOf(
             "help", "emotes", "me", "w", "r", "ignore", "unignore", "unignoreall", "highlight", "unhighlight",
-            "tag", "untag", "untagall", "stalk", "mentions", "baninfo", "embed", "postembed", "showpoll", "open", "exit", "die",
+            "tag", "untag", "untagall", "stalk", "mentions", "baninfo", "embed", "postembed", "showpoll", "open", "exit", "die", "maxlines",
         )
         val MOD_COMMANDS = listOf(
             "mute", "unmute", "ban", "ipban", "unban", "subonly", "broadcast", "pin", "unpin", "poll", "spoll",

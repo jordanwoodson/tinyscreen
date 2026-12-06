@@ -35,11 +35,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -47,6 +50,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -119,6 +130,14 @@ internal fun insertEmoteText(value: TextFieldValue, prefix: String): TextFieldVa
     return TextFieldValue(next, TextRange(cursor))
 }
 
+private enum class ChatQuickFilter(val label: String) {
+    All("All"),
+    Links("Links"),
+    Mentions("Mentions"),
+    Staff("Staff"),
+    Tagged("Tagged"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NativeChat(
@@ -130,6 +149,10 @@ fun NativeChat(
     modifier: Modifier = Modifier,
     /** Incremented by the chat header to open the online users sheet. */
     showUsersRequest: Int = 0,
+    /** Incremented by the chat header to toggle the in-chat search & filter bar. */
+    toggleSearchRequest: Int = 0,
+    /** True while the navigation drawer is open so Back closes the drawer before the emote tray. */
+    drawerOpen: Boolean = false,
     /** Reports whether the docked inline emote tray is open so layouts can reserve room for chat. */
     onEmoteTrayChanged: (Boolean) -> Unit = {},
 ) {
@@ -138,7 +161,7 @@ fun NativeChat(
     var inViewport by remember { mutableStateOf(false) }
     val visible = inViewport && LocalPanelsVisible.current
     val displayRows = remember(visible) { if (visible) chat.rows else emptyFlow() }
-    val rows by displayRows.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allRows by displayRows.collectAsStateWithLifecycle(initialValue = emptyList())
     val me by chat.me.collectAsStateWithLifecycle()
     val emotes by chat.assets.emotes.collectAsStateWithLifecycle()
     val flairs by chat.assets.flairs.collectAsStateWithLifecycle()
@@ -148,11 +171,19 @@ fun NativeChat(
     val poll by chat.poll.collectAsStateWithLifecycle()
     val events by chat.events.collectAsStateWithLifecycle()
     val status by chat.status.collectAsStateWithLifecycle()
+    val sentHistory by chat.sentHistoryList.collectAsStateWithLifecycle()
+    val playingTtsUrl by graph.ttsPlayer.playingUrl.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
-    var focused by rememberSaveable { mutableStateOf<String?>(null) }
+    var historyIndex by remember { mutableIntStateOf(-1) }
+    var draftBeforeHistory by remember { mutableStateOf("") }
+    var focused by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val watchingFocus by chat.watchingOnly.collectAsStateWithLifecycle()
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var quickFilter by rememberSaveable { mutableStateOf(ChatQuickFilter.All) }
+    var lightboxUrl by remember { mutableStateOf<String?>(null) }
     var userSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var showUsers by rememberSaveable { mutableStateOf(false) }
     var showEmotes by rememberSaveable { mutableStateOf(false) }
@@ -167,7 +198,8 @@ fun NativeChat(
     val currentOnEmoteTrayChanged by rememberUpdatedState(onEmoteTrayChanged)
     LaunchedEffect(showEmotes) { currentOnEmoteTrayChanged(showEmotes) }
     DisposableEffect(Unit) { onDispose { currentOnEmoteTrayChanged(false) } }
-    BackHandler(enabled = showEmotes) { showEmotes = false }
+    BackHandler(enabled = showEmotes && !drawerOpen) { showEmotes = false }
+    BackHandler(enabled = searchOpen && !showEmotes && !drawerOpen) { searchOpen = false; searchQuery = ""; quickFilter = ChatQuickFilter.All }
 
     // Header "Users" button triggers this without holding the users list outside NativeChat
     var handledUsersRequest by remember { mutableIntStateOf(showUsersRequest) }
@@ -175,6 +207,40 @@ fun NativeChat(
         if (showUsersRequest != handledUsersRequest) {
             handledUsersRequest = showUsersRequest
             showUsers = true
+        }
+    }
+    var handledSearchRequest by remember { mutableIntStateOf(toggleSearchRequest) }
+    LaunchedEffect(toggleSearchRequest) {
+        if (toggleSearchRequest != handledSearchRequest) {
+            handledSearchRequest = toggleSearchRequest
+            searchOpen = !searchOpen
+            if (!searchOpen) { searchQuery = ""; quickFilter = ChatQuickFilter.All }
+        }
+    }
+
+    val tagMap = remember(settings.taggedUsers) { tagColors(settings.taggedUsers) }
+    val rows by remember(allRows, searchOpen, searchQuery, quickFilter, tagMap) {
+        derivedStateOf {
+            if (!searchOpen && quickFilter == ChatQuickFilter.All) return@derivedStateOf allRows
+            val q = searchQuery.trim()
+            allRows.filter { row ->
+                val line = row.line
+                val filterMatch = when (quickFilter) {
+                    ChatQuickFilter.All -> true
+                    ChatQuickFilter.Links -> line is ChatLine.User && line.segments.any { it is io.github.jordanwoodson.tinyscreen.chat.Segment.Link || it is io.github.jordanwoodson.tinyscreen.chat.Segment.HashLink }
+                    ChatQuickFilter.Mentions -> row.highlighted
+                    ChatQuickFilter.Staff -> line is ChatLine.User && (line.user.isPrivileged || line.user.key == "destiny")
+                    ChatQuickFilter.Tagged -> line is ChatLine.User && line.user.key in tagMap
+                }
+                if (!filterMatch) return@filter false
+                if (q.isEmpty()) return@filter true
+                when (line) {
+                    is ChatLine.User -> line.user.nick.contains(q, ignoreCase = true) || line.raw.contains(q, ignoreCase = true)
+                    is ChatLine.Info -> line.text.contains(q, ignoreCase = true)
+                    is ChatLine.Event -> line.event.title.contains(q, ignoreCase = true) || line.event.message?.contains(q, ignoreCase = true) == true
+                    else -> false
+                }
+            }
         }
     }
 
@@ -213,9 +279,12 @@ fun NativeChat(
         animate = settings.animateEmotes,
         greentext = settings.greentext,
         formatEmbeds = settings.formatEmbedLinks,
-        tags = remember(settings.taggedUsers) { tagColors(settings.taggedUsers) },
+        tags = tagMap,
         spotlights = spotlights,
-        focused = focused,
+        focused = focused.toSet(),
+        blurTaggedLinks = settings.blurTaggedLinks,
+        inlineLinkPreviews = settings.inlineLinkPreviews,
+        playingTtsUrl = playingTtsUrl,
     )
     val currentOpenEmbed by rememberUpdatedState(onOpenEmbed)
     val currentOpenUrl by rememberUpdatedState(onOpenUrl)
@@ -228,6 +297,15 @@ fun NativeChat(
             onReveal = chat::reveal,
             onEvent = { expandedEvent = it },
             onMessageMenu = { messageMenu = it },
+            onQuickReply = { nick ->
+                val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "$nick "
+                input = TextFieldValue(text, TextRange(text.length))
+                showEmotes = false
+                runCatching { focusRequester.requestFocus() }
+                keyboard?.show()
+            },
+            onImage = { lightboxUrl = it },
+            onPlayTts = { graph.ttsPlayer.toggle(it) },
         )
     }
 
@@ -284,6 +362,15 @@ fun NativeChat(
             .background(scheme.surfaceContainerLowest),
     ) {
         // Keep chat messages roomy while typing, picking emotes, or when height is tight
+        if (searchOpen) {
+            ChatSearchBar(
+                query = searchQuery,
+                onQuery = { searchQuery = it },
+                filter = quickFilter,
+                onFilter = { quickFilter = it },
+                onClose = { searchOpen = false; searchQuery = ""; quickFilter = ChatQuickFilter.All },
+            )
+        }
         if (events.isNotEmpty() && !typing && !tight) EventBar(events, onClick = { expandedEvent = if (expandedEvent?.uuid == it.uuid) null else it })
         poll?.let {
             val pollCap = when {
@@ -319,7 +406,7 @@ fun NativeChat(
             }
             expandedEvent?.let { ev ->
                 Box(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) {
-                    EventCard(ev, ctx, onClick = { expandedEvent = null }, onUrl = onOpenUrl)
+                    EventCard(ev, ctx, onClick = { expandedEvent = null }, onUrl = onOpenUrl, onPlayTts = { graph.ttsPlayer.toggle(it) })
                     if (me?.isModerator == true) {
                         Text(
                             "Remove Event",
@@ -334,7 +421,9 @@ fun NativeChat(
             }
             // What's narrowing chat right now, each with its own way back to everything
             Column(Modifier.align(Alignment.TopStart)) {
-                focused?.let { nick -> FilterChipOverlay("Focusing $nick", "Stop focusing") { focused = null } }
+                focused.forEach { nick ->
+                    FilterChipOverlay("Focusing $nick", "Stop focusing $nick") { focused = focused - nick }
+                }
                 if (watchingFocus) FilterChipOverlay("Only people watching this stream", "Show everyone") { chat.setWatchingOnly(false) }
             }
             if (!follow && !atBottom) {
@@ -364,12 +453,27 @@ fun NativeChat(
             chat = chat,
             onPick = { input = it },
         )
+        val recallHistory: (Int) -> Unit = { step ->
+            if (sentHistory.isNotEmpty()) {
+                if (historyIndex == -1 && step > 0) draftBeforeHistory = input.text
+                val nextIdx = (historyIndex + step).coerceIn(-1, sentHistory.lastIndex)
+                historyIndex = nextIdx
+                val recalled = if (nextIdx == -1) draftBeforeHistory else sentHistory[nextIdx]
+                input = TextFieldValue(recalled, TextRange(recalled.length))
+            }
+        }
         ChatInput(
             value = input,
-            onValueChange = { input = it },
+            onValueChange = {
+                input = it
+                historyIndex = -1
+            },
             chat = chat,
             settings = settings,
             emotesOpen = showEmotes,
+            hasHistory = sentHistory.isNotEmpty(),
+            onRecallUp = { recallHistory(+1) },
+            onRecallDown = { recallHistory(-1) },
             focusRequester = focusRequester,
             onInputFocused = { if (showEmotes) showEmotes = false },
             onToggleEmotes = {
@@ -384,6 +488,8 @@ fun NativeChat(
             onSend = {
                 val text = input.text
                 follow = true
+                historyIndex = -1
+                draftBeforeHistory = ""
                 // Only cleared once it's gone: a failed send keeps what you typed
                 scope.launch { if (chat.submit(text) && input.text == text) input = TextFieldValue("") }
             },
@@ -401,14 +507,22 @@ fun NativeChat(
                 scale = 1f,
                 animate = settings.animateEmotes,
                 recent = settings.recentEmotes,
+                favorites = settings.favoriteEmotes,
                 onPick = { prefix ->
                     input = insertEmoteText(input, prefix)
                     graph.settings.launchUpdate(graph.scope) { it.withRecentEmote(prefix) }
+                },
+                onToggleFavorite = { prefix ->
+                    graph.settings.launchUpdate(graph.scope) { it.toggleFavoriteEmote(prefix) }
                 },
                 onDismiss = { showEmotes = false },
                 modifier = Modifier.height(trayHeight),
             )
         }
+    }
+
+    lightboxUrl?.let { img ->
+        ImageLightboxOverlay(url = img, onOpenExternal = onOpenUrl, onDismiss = { lightboxUrl = null })
     }
 
     if (showUsers) {
@@ -444,6 +558,8 @@ fun NativeChat(
         )
     }
     userSheet?.let { nick ->
+        val key = nick.lowercase()
+        val isFocused = key in focused
         UserInfoSheet(
             nick = nick,
             chat = chat,
@@ -453,7 +569,11 @@ fun NativeChat(
             inlineContent = inlineContent,
             actions = actions,
             onDismiss = { userSheet = null },
-            onFocus = { focused = nick.lowercase(); userSheet = null },
+            isFocused = isFocused,
+            onFocus = {
+                focused = if (isFocused) focused - key else (focused + key).distinct()
+                userSheet = null
+            },
             onMention = {
                 val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "$nick "
                 input = TextFieldValue(text, TextRange(text.length))
@@ -464,6 +584,61 @@ fun NativeChat(
             onOpenEmbed = { onOpenEmbed(it); userSheet = null },
             onOpenUrl = onOpenUrl,
         )
+    }
+}
+
+@Composable
+private fun ChatSearchBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    filter: ChatQuickFilter,
+    onFilter: (ChatQuickFilter) -> Unit,
+    onClose: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainerLow).padding(horizontal = 8.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .background(scheme.surfaceContainerHigh, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Search chat buffer", color = scheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQuery,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
+                        cursorBrush = SolidColor(scheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQuery("") }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, "Clear search", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Close, "Close search", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ChatQuickFilter.entries.forEach { f ->
+                FilterChip(selected = filter == f, onClick = { onFilter(f) }, label = { Text(f.label, fontSize = 12.sp) })
+            }
+        }
     }
 }
 
@@ -506,6 +681,9 @@ private fun ChatInput(
     chat: ChatRepository,
     settings: AppSettings,
     emotesOpen: Boolean,
+    hasHistory: Boolean,
+    onRecallUp: () -> Unit,
+    onRecallDown: () -> Unit,
     focusRequester: FocusRequester,
     onInputFocused: () -> Unit,
     onToggleEmotes: () -> Unit,
@@ -595,8 +773,22 @@ private fun ChatInput(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
-                        .onFocusChanged { if (it.isFocused) onInputFocused() },
+                        .onFocusChanged { if (it.isFocused) onInputFocused() }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.DirectionUp -> { onRecallUp(); true }
+                                    Key.DirectionDown -> { onRecallDown(); true }
+                                    else -> false
+                                }
+                            } else false
+                        },
                 )
+            }
+            if (hasHistory && value.text.isEmpty() && me != null) {
+                IconButton(onClick = onRecallUp, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.History, "Recall last message", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
             }
             if (value.text.length > 400) {
                 Text(
@@ -696,10 +888,14 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
 @Composable
 private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000)
-            now = System.currentTimeMillis()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val visible = LocalPanelsVisible.current
+    LaunchedEffect(visible, lifecycle) {
+        if (visible) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1_000)
+            }
         }
     }
     Row(
@@ -761,7 +957,7 @@ private fun PinnedStrip(
             false, false, false, null, emptySet(), "")
         Column(Modifier.weight(1f).padding(vertical = if (expanded) 8.dp else 0.dp)) {
             Box(Modifier.heightIn(max = 160.dp).then(if (expanded) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-                ChatLineView(line, ctx.copy(showTime = false, focused = null, me = null), actions, inline, maxLines = if (expanded) Int.MAX_VALUE else 1)
+                ChatLineView(line, ctx.copy(showTime = false, focused = emptySet(), me = null), actions, inline, maxLines = if (expanded) Int.MAX_VALUE else 1)
             }
             if (expanded && canUnpin) {
                 TextButton(onClick = onUnpin) { Text("Unpin for everyone", color = ChatColors.Error) }
@@ -816,19 +1012,42 @@ private fun PollPanel(
         }
     }
     val elapsed = (now + poll.serverOffsetMs - poll.startMs).coerceAtLeast(0)
-    val remaining = (1f - elapsed.toFloat() / poll.durationMs).coerceIn(0f, 1f)
-    val winner = if (poll.ended) poll.totals.indices.maxByOrNull { poll.totals[it] } else null
+    val remaining = (1f - elapsed.toFloat() / poll.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val hideCounts = poll.hidden && !poll.ended
+    val winner = if (poll.ended && poll.totalVotes > 0) poll.totals.indices.maxByOrNull { poll.totals[it] } else null
+    var collapsed by rememberSaveable(poll.startMs) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 10.dp, bottom = 10.dp)) {
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 10.dp, bottom = if (collapsed) 4.dp else 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(poll.question, color = ChatColors.Bright, fontWeight = FontWeight.Bold, fontSize = fontSize, modifier = Modifier.weight(1f))
+            Text(
+                poll.question,
+                color = ChatColors.Bright,
+                fontWeight = FontWeight.Bold,
+                fontSize = fontSize,
+                maxLines = if (collapsed) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).clickable { collapsed = !collapsed },
+            )
+            IconButton(onClick = { collapsed = !collapsed }) {
+                Icon(
+                    if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                    if (collapsed) "Expand poll" else "Collapse poll",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             IconButton(onClick = onClose) {
                 Icon(Icons.Filled.Close, "Hide poll", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         }
+        if (collapsed) return
         Text(
-            if (poll.ended) "Poll ended! ${poll.totalVotes} votes cast." else
-                "${if (poll.weighted) "Sub-weighted poll" else "Poll"} started by ${poll.startedBy} for ${poll.durationMs / 1000} seconds.  ·  ${poll.totalVotes} votes",
+            if (poll.ended) "Poll ended! ${poll.totalVotes} votes cast." else buildString {
+                if (poll.hidden) append("Hidden ")
+                append(if (poll.weighted) "Sub-weighted poll" else "Poll")
+                append(" started by ${poll.startedBy} for ${poll.durationMs / 1000} seconds.")
+                if (!hideCounts) append("  ·  ${poll.totalVotes} votes") else append("  ·  Results hidden until poll ends")
+            },
             color = scheme.onSurfaceVariant,
             fontSize = 12.sp,
             modifier = Modifier.padding(end = 10.dp),
@@ -841,7 +1060,7 @@ private fun PollPanel(
         Column(Modifier.padding(end = 10.dp).heightIn(max = maxOptionsHeight).verticalScroll(rememberScrollState())) {
             poll.options.forEachIndexed { i, option ->
                 val votes = poll.totals.getOrElse(i) { 0 }
-                val pct = if (poll.totalVotes > 0) votes.toFloat() / poll.totalVotes else 0f
+                val pct = if (!hideCounts && poll.totalVotes > 0) (votes.toFloat() / poll.totalVotes).coerceIn(0f, 1f) else 0f
                 val mine = poll.myVote == i + 1
                 Box(
                     Modifier
@@ -850,19 +1069,25 @@ private fun PollPanel(
                         .background(if (mine) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh, RoundedCornerShape(6.dp))
                         .clickable(enabled = poll.canVote && !poll.ended, role = Role.Button, onClickLabel = "Vote for option ${i + 1}") { onVote(i + 1) },
                 ) {
-                    Box(
-                        Modifier.fillMaxWidth(pct).height(40.dp).background(
-                            if (winner == i) Color(0xFF4C7C42) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            RoundedCornerShape(6.dp),
-                        ),
-                    )
+                    if (!hideCounts) {
+                        Box(
+                            Modifier.fillMaxWidth(pct).height(40.dp).background(
+                                if (winner == i) Color(0xFF4C7C42) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                RoundedCornerShape(6.dp),
+                            ),
+                        )
+                    }
                     Row(Modifier.padding(horizontal = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(20.dp).background(scheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
                             Text("${i + 1}", color = ChatColors.Bright, fontSize = 11.sp)
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(option, color = ChatColors.Bright, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${(pct * 100).toInt()}% ($votes votes)", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                        if (!hideCounts) {
+                            Text("${(pct * 100).toInt()}% ($votes votes)", color = scheme.onSurfaceVariant, fontSize = 12.sp)
+                        } else if (mine) {
+                            Text("Voted", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

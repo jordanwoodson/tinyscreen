@@ -70,6 +70,7 @@ interface HostActions {
 class LaunchRequests : ViewModel() {
     val links = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
     val whispers = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    val shortcuts = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 2)
 }
 
 class MainActivity : ComponentActivity(), HostActions {
@@ -102,6 +103,9 @@ class MainActivity : ComponentActivity(), HostActions {
 
     /** A whisper notification was tapped: the UI shows the Whispers screen. */
     val openWhispers get() = launchRequests.whispers
+
+    /** A launcher app shortcut was tapped (Chat only, Audio only, Continue watching). */
+    val shortcutActions get() = launchRequests.shortcuts
 
     private var videoBounds: Rect? = null
     private var lockedOrientation: Int? = null
@@ -209,6 +213,11 @@ class MainActivity : ComponentActivity(), HostActions {
         intent.getStringExtra(ChatNotifier.EXTRA_WHISPER_FROM)?.let { nick ->
             graph.chat.openWhisper(nick)
             openWhispers.tryEmit(Unit)
+            return
+        }
+        intent.getStringExtra(EXTRA_SHORTCUT)?.let { shortcut ->
+            if (shortcut == SHORTCUT_WHISPERS) openWhispers.tryEmit(Unit)
+            else shortcutActions.tryEmit(shortcut)
             return
         }
         val link = when (intent.action) {
@@ -420,4 +429,12 @@ class MainActivity : ComponentActivity(), HostActions {
     /** Playing or about to: pressing Home mid-rebuffer should still go to picture-in-picture. */
     private fun Player.wantsToPlay(): Boolean =
         playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+
+    companion object {
+        const val EXTRA_SHORTCUT = "io.github.jordanwoodson.tinyscreen.SHORTCUT"
+        const val SHORTCUT_CHAT_ONLY = "chat_only"
+        const val SHORTCUT_AUDIO_ONLY = "audio_only"
+        const val SHORTCUT_WHISPERS = "whispers"
+        const val SHORTCUT_HISTORY = "history"
+    }
 }

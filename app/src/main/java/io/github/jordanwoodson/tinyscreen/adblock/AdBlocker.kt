@@ -94,13 +94,16 @@ object AdBlocker {
           }).observe(document, { childList: true });
           if (window.__tinyscreenAdblock) return;
           window.__tinyscreenAdblock = true;
-          // Skip YouTube ads that slip through: jump to the end and click skip
-          setInterval(function(){
-            var v = document.querySelector('.ad-showing video');
-            if (v && isFinite(v.duration)) { v.currentTime = v.duration; }
-            var b = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
-            if (b) b.click();
-          }, 500);
+          // Skip YouTube ads that slip through: only run the timer on YouTube hosts
+          var h = (location.hostname || '').toLowerCase();
+          if (h === 'youtube.com' || h.endsWith('.youtube.com') || h === 'youtube-nocookie.com' || h.endsWith('.youtube-nocookie.com')) {
+            setInterval(function(){
+              var v = document.querySelector('.ad-showing video');
+              if (v && isFinite(v.duration)) { v.currentTime = v.duration; }
+              var b = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+              if (b) b.click();
+            }, 500);
+          }
         })();
     """.trimIndent()
 }

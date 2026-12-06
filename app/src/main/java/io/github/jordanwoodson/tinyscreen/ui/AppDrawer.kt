@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
@@ -88,6 +89,7 @@ fun AppDrawer(
     onWhispers: () -> Unit,
     onSettings: () -> Unit,
     onHistory: () -> Unit,
+    onBrowse: () -> Unit = {},
 ) {
     ModalDrawerSheet(Modifier.width(300.dp)) {
         LazyColumn(Modifier.weight(1f)) {
@@ -178,6 +180,15 @@ fun AppDrawer(
                     // Selected while it's what you're watching; from an embed, it's the way back
                     selected = onDestinyStream,
                     onClick = onBigscreen,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+            item {
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Explore, null) },
+                    label = { Text("Browse & VODs") },
+                    selected = false,
+                    onClick = onBrowse,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }

@@ -59,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -302,6 +303,13 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                                             scope.launch { snackbar.showSnackbar("Signed out of platform chats") }
                                         }
                                     },
+                                    onExportSettings = { graph.settings.exportJson(settings) },
+                                    onImportSettings = { raw ->
+                                        scope.launch {
+                                            val ok = graph.settings.importJson(raw)
+                                            snackbar.showSnackbar(if (ok) "Settings imported" else "Invalid settings file")
+                                        }
+                                    },
                                     onBack = { overlay = null },
                                 )
                             }
@@ -313,6 +321,8 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                                     inPip = inPip,
                                     onBack = { overlay = null },
                                     onLogin = { overlay = Overlay.Login },
+                                    onOpenEmbed = { overlay = null; vm.setEmbed(it) },
+                                    onOpenUrl = openUrl,
                                 )
                             }
                         }
@@ -367,12 +377,27 @@ private fun MainScreen(
     val unread by graph.chat.unreadWhispers.collectAsState()
     val watchingOnly by graph.chat.watchingOnly.collectAsState()
     var historyOpen by rememberSaveable { mutableStateOf(false) }
+    var browseOpen by rememberSaveable { mutableStateOf(false) }
+    var bookmarkDialogOpen by rememberSaveable { mutableStateOf(false) }
     var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
     var cinema by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
     val showUsersState = remember { mutableIntStateOf(0) }
+    val toggleSearchState = remember { mutableIntStateOf(0) }
     var emoteTrayOpen by remember { mutableStateOf(false) }
     val layout = shape.layout(chatBeside = settings.unfoldedChatBeside)
+
+    LaunchedEffect(Unit) {
+        activity.shortcutActions.collect { action ->
+            @OptIn(ExperimentalCoroutinesApi::class)
+            activity.shortcutActions.resetReplayCache()
+            when (action) {
+                MainActivity.SHORTCUT_CHAT_ONLY -> chatOnly = true
+                MainActivity.SHORTCUT_AUDIO_ONLY -> vm.player.setAudioOnly(true)
+                MainActivity.SHORTCUT_HISTORY -> { vm.savePosition(); historyOpen = true }
+            }
+        }
+    }
 
     val playback by vm.playback.collectAsState()
     LaunchedEffect(playback) {
@@ -420,10 +445,58 @@ private fun MainScreen(
                 onLogin = { currentOnLogin() },
                 onWhispers = { currentOnWhispers() },
                 showUsersRequest = showUsersState.intValue,
+                toggleSearchRequest = toggleSearchState.intValue,
+                drawerOpen = drawer.isOpen,
                 onEmoteTrayChanged = { emoteTrayOpen = it },
                 modifier = modifier,
             )
         }
+    }
+
+    if (browseOpen && !inPip) {
+        val embeds by vm.embeds.collectAsState()
+        val vods by vm.vods.collectAsState()
+        val videos by vm.videos.collectAsState()
+        val recent by vm.recentVods.collectAsState()
+        val bookmarks by vm.vodBookmarks.collectAsState()
+        val content by vm.content.collectAsState()
+        BrowseSheet(
+            embeds = embeds,
+            vods = vods,
+            videos = videos,
+            recentVods = recent,
+            bookmarks = bookmarks,
+            current = content.embed,
+            onSelect = openEmbed,
+            onOpenLink = { vm.openLink(it) },
+            onResumeVod = vm::resumeVod,
+            onOpenBookmark = vm::openBookmark,
+            onRemoveBookmark = vm::removeBookmark,
+            onDismiss = { browseOpen = false },
+        )
+    }
+    if (bookmarkDialogOpen && !inPip) {
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { bookmarkDialogOpen = false },
+            title = { Text("Bookmark this moment") },
+            text = {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Label (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    bookmarkDialogOpen = false
+                    if (vm.addBookmark(note)) scope.launch { snackbar.showSnackbar("Bookmark saved") }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { bookmarkDialogOpen = false }) { Text("Cancel") } },
+        )
     }
 
     if (historyOpen && !inPip) {
@@ -465,6 +538,7 @@ private fun MainScreen(
         watchingOnly = watchingOnly,
         onWhispers = onWhispers,
         onUsers = if (settings.webChat) null else ({ showUsersState.intValue++ }),
+        onSearchChat = if (settings.webChat) null else ({ toggleSearchState.intValue++ }),
         onToggleWatchingOnly = if (settings.webChat) null else ({ graph.chat.setWatchingOnly(!watchingOnly) }),
         onLogin = onLogin,
         onSwitchAccount = onSwitchAccount,
@@ -487,6 +561,7 @@ private fun MainScreen(
                 onWhispers = { scope.launch { drawer.close() }; onWhispers() },
                 onSettings = { scope.launch { drawer.close() }; onSettings() },
                 onHistory = { scope.launch { drawer.close() }; vm.savePosition(); historyOpen = true },
+                onBrowse = { scope.launch { drawer.close() }; vm.savePosition(); browseOpen = true },
             )
         },
     ) {
@@ -504,6 +579,7 @@ private fun MainScreen(
                 val vods by vm.vods.collectAsState()
                 val videos by vm.videos.collectAsState()
                 val content by vm.content.collectAsState()
+                val secondary by vm.secondaryEmbed.collectAsState()
                 val items = buildList {
                     add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) { cinema = !cinema })
                     // Half open, the fold decides; flat, it's a choice between a bigger video and more chat
@@ -531,8 +607,22 @@ private fun MainScreen(
                         { modifier ->
                             Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
                                 // Beside chat the column is as wide as a phone; under the video it's a narrow rail
-                                StreamControlsFor(vm, host, activity, buttonsBelowTitle = layout == ScreenLayout.Stacked, wrapBadges = true)
+                                StreamControlsFor(
+                                    vm, host, activity,
+                                    buttonsBelowTitle = layout == ScreenLayout.Stacked,
+                                    wrapBadges = true,
+                                    onBookmark = { bookmarkDialogOpen = true },
+                                    allowSecondary = true,
+                                )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                secondary?.let { second ->
+                                    SecondaryStreamPane(
+                                        embed = second,
+                                        onSwap = vm::swapSecondaryEmbed,
+                                        onClose = { vm.setSecondaryEmbed(null) },
+                                        onOpenUrl = openUrl,
+                                    )
+                                }
                                 // The rest of the column is for what else there is to watch
                                 BrowsePane(
                                     embeds = embeds.takeIf { settings.showTopEmbeds },
@@ -541,6 +631,7 @@ private fun MainScreen(
                                     current = content.embed,
                                     onSelect = openEmbed,
                                     onOpenLink = { vm.openLink(it) },
+                                    onSecondary = { vm.setSecondaryEmbed(it) },
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                 )
                             }
@@ -575,6 +666,7 @@ private fun MainScreen(
                     onCinema = { cinema = !cinema },
                     onChatOnly = { chatOnly = it },
                     onOpenEmbed = openEmbed,
+                    onBookmark = { bookmarkDialogOpen = true },
                     onMenu = openMenu,
                     onReconnect = reconnect,
                     dgg = dggHeader,
@@ -607,6 +699,7 @@ private fun PortraitLayout(
     onCinema: () -> Unit,
     onChatOnly: (Boolean) -> Unit,
     onOpenEmbed: (Embed) -> Unit,
+    onBookmark: () -> Unit,
     onMenu: () -> Unit,
     onReconnect: (() -> Unit)?,
     dgg: DggHeaderActions,
@@ -648,7 +741,7 @@ private fun PortraitLayout(
                 }
                 if (!cinema) {
                     Box(Modifier.layoutId(PortraitPart.Controls)) {
-                        StreamControlsFor(vm, host, activity, collapsible = true)
+                        StreamControlsFor(vm, host, activity, collapsible = true, onBookmark = onBookmark)
                     }
                 }
                 if (settings.showTopEmbeds) {
@@ -743,6 +836,8 @@ private fun ChatSlot(
     onLogin: () -> Unit,
     onWhispers: () -> Unit,
     showUsersRequest: Int,
+    toggleSearchRequest: Int,
+    drawerOpen: Boolean,
     onEmoteTrayChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -756,6 +851,8 @@ private fun ChatSlot(
             onLogin = onLogin,
             onWhispers = onWhispers,
             showUsersRequest = showUsersRequest,
+            toggleSearchRequest = toggleSearchRequest,
+            drawerOpen = drawerOpen,
             onEmoteTrayChanged = onEmoteTrayChanged,
             modifier = page,
         )
@@ -770,16 +867,21 @@ private fun StreamControlsFor(
     buttonsBelowTitle: Boolean = false,
     collapsible: Boolean = false,
     wrapBadges: Boolean = false,
+    onBookmark: (() -> Unit)? = null,
+    allowSecondary: Boolean = false,
 ) {
     val content by vm.content.collectAsState()
     val playback by vm.playback.collectAsState()
     val graph = (activity.application as TinyscreenApp).graph
     val webVod by vm.webVod.collectAsState()
+    val canGoBack by vm.canGoBack.collectAsState()
+    val canGoForward by vm.canGoForward.collectAsState()
+    val isVod = (playback as? Playback.Native)?.stream?.isLive == false || (playback is Playback.Web && webVod)
     StreamControls(
         content = content,
         resolvedTitle = (playback as? Playback.Native)?.stream?.title,
         usingWebPlayer = playback is Playback.Web,
-        momentUrl = if ((playback as? Playback.Native)?.stream?.isLive == false || (playback is Playback.Web && webVod)) vm::momentUrl else null,
+        momentUrl = if (isVod) vm::momentUrl else null,
         canTogglePlayer = content.embed?.let { graph.resolvers.supports(it) && it.webEmbedUrl() != null } == true,
         onChangePlatform = vm::changePlatform,
         onCloseEmbed = vm::closeEmbed,
@@ -790,6 +892,14 @@ private fun StreamControlsFor(
         },
         onTogglePlayer = vm::togglePlayerType,
         onReload = vm::reload,
+        canGoBack = canGoBack,
+        canGoForward = canGoForward,
+        onGoBack = vm::goBackEmbed,
+        onGoForward = vm::goForwardEmbed,
+        onBookmark = onBookmark.takeIf { isVod },
+        onWatchSecondary = content.embed?.takeIf { allowSecondary && it.webEmbedUrl() != null }?.let { embed ->
+            { vm.setSecondaryEmbed(embed) }
+        },
         buttonsBelowTitle = buttonsBelowTitle,
         collapsible = collapsible,
         wrapBadges = wrapBadges,
@@ -826,6 +936,7 @@ private fun StreamArea(
     val blocked by vm.blockedReason.collectAsState()
     val vod by vm.latestVod.collectAsState()
     val adBreak by io.github.jordanwoodson.tinyscreen.player.AdBreakMonitor.active.collectAsState()
+    val skippedSponsor by vm.skippedSponsor.collectAsState()
     // The landscape layout offers a chat toggle on the player
     val chatVisible = if (slot.chatToggle) settings.landscapeChatVisible else null
     val onToggleChat = if (slot.chatToggle) {
@@ -863,6 +974,9 @@ private fun StreamArea(
                     onToggleChat = onToggleChat,
                     onMenu = onMenu.takeIf { chatHidden },
                     onReload = vm::reload,
+                    skippedLabel = skippedSponsor?.segment?.label,
+                    onUndoSkip = vm::undoSponsorSkip,
+                    onDismissSkip = vm::dismissSponsorNotice,
                     modifier = Modifier.fillMaxSize(),
                 )
                 is Playback.Web -> WebEmbedPlayer(webEmbed, modifier = Modifier.fillMaxSize())

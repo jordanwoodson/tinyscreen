@@ -55,12 +55,17 @@ class LanguageTracks(context: Context, private val player: Player) : Player.List
         val parameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(type)
             .setTrackTypeDisabled(type, text && track == null)
-        if (text) parameters.setPreferredTextLanguage(track?.language) else parameters.setPreferredAudioLanguage(track?.language)
+        if (text) parameters.setPreferredTextLanguage(track?.language)
+        else if (track?.language != null) parameters.setPreferredAudioLanguage(track.language)
         if (track != null) parameters.addOverride(TrackSelectionOverride(track.group, track.index))
         player.trackSelectionParameters = parameters.build()
         prefs.edit {
-            putString(if (text) "text" else "audio", track?.language)
-            if (text) putBoolean("captions_off", track == null)
+            if (text) {
+                putString("text", track?.language)
+                putBoolean("captions_off", track == null)
+            } else if (track?.language != null) {
+                putString("audio", track.language)
+            }
         }
     }
 

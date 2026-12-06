@@ -9,6 +9,7 @@ import io.github.jordanwoodson.tinyscreen.player.PlaylistRewriter
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,13 +51,24 @@ class TwitchResolver : StreamResolver {
         var clean: TwitchMaster? = null
         var best: TwitchMaster? = null
         for (type in PLAYER_TYPES) {
-            val master = runCatching { Twitch.liveMaster(login, type) }.getOrElse {
-                if (it is TwitchOfflineException) throw it
+            val master = try {
+                Twitch.liveMaster(login, type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TwitchOfflineException) {
+                throw e
+            } catch (_: Exception) {
                 null
             } ?: continue
             if (best == null || master.topPixels > best.topPixels) best = master
             val variant = master.top?.url ?: continue
-            val media = runCatching { Twitch.fetch(variant) }.getOrNull() ?: continue
+            val media = try {
+                Twitch.fetch(variant)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: continue
             if (!TwitchAds.hasAds(media)) {
                 clean = master
                 break
@@ -70,7 +82,7 @@ class TwitchResolver : StreamResolver {
 
     private fun liveStream(embed: Embed, master: TwitchMaster, title: String?, later: TwitchMaster? = null): ResolvedStream {
         val login = embed.id.lowercase()
-        val filter = TwitchAdFilter(login)
+        val filter = TwitchAdFilter(login, prefetchedMasterUrl = master.url, prefetchedMasterText = master.text)
         filter.learnMaster(master.text)
         return ResolvedStream(
             url = master.url,
@@ -102,8 +114,8 @@ class TwitchResolver : StreamResolver {
         } ?: return null
         val login = embed.id.lowercase()
         for (type in PLAYER_TYPES - "autoplay") {
-            val fresh = runCatching { Twitch.liveMaster(login, type) }.getOrNull() ?: continue
-            val media = fresh.top?.url?.let { runCatching { Twitch.fetch(it) }.getOrNull() } ?: continue
+            val fresh = try { Twitch.liveMaster(login, type) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: continue
+            val media = fresh.top?.url?.let { try { Twitch.fetch(it) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } } ?: continue
             if (!TwitchAds.hasAds(media)) return liveStream(embed, fresh, title)
         }
         return liveStream(embed, target, title)
@@ -380,9 +392,15 @@ object TwitchAds {
  * an ad-free backup player type (live sessions share Twitch's sequence numbers, so the swap is
  * seamless); if no backup is clean, the ad segments become gaps and the player waits out the break.
  */
-class TwitchAdFilter(private val login: String) : PlaylistRewriter {
+class TwitchAdFilter(
+    private val login: String,
+    prefetchedMasterUrl: String? = null,
+    prefetchedMasterText: String? = null,
+) : PlaylistRewriter {
     private val variantInfo = ConcurrentHashMap<String, TwitchVariant>()
     private val backupMasters = ConcurrentHashMap<String, Pair<Long, TwitchMaster>>()
+    @Volatile private var prefetchedMaster: Pair<String, String>? =
+        if (prefetchedMasterUrl != null && prefetchedMasterText != null) prefetchedMasterUrl to prefetchedMasterText else null
     @Volatile private var lastGoodType: String? = null
     @Volatile private var backupsMismatchUntil = 0L
 
@@ -391,6 +409,14 @@ class TwitchAdFilter(private val login: String) : PlaylistRewriter {
     }
 
     override fun handles(uri: Uri): Boolean = isHostOrSubdomain(uri.host, "ttvnw.net")
+
+    /** Serves the pre-flighted master playlist once so ExoPlayer doesn't trigger a fresh usher session. */
+    override fun cached(uri: Uri): String? {
+        val hit = prefetchedMaster ?: return null
+        if (hit.first != uri.toString()) return null
+        prefetchedMaster = null
+        return hit.second
+    }
 
     override fun rewrite(uri: Uri, playlist: String): String {
         if (playlist.contains("#EXT-X-STREAM-INF")) {

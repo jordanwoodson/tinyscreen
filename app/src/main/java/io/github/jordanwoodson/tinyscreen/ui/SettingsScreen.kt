@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -109,12 +111,29 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onClearPlatformLogins: () -> Unit,
     onBack: () -> Unit,
+    onExportSettings: (() -> String)? = null,
+    onImportSettings: ((String) -> Unit)? = null,
     appLabel: String = "Tinyscreen ${BuildConfig.VERSION_NAME}",
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null && onExportSettings != null) {
+            runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(onExportSettings().toByteArray()) } }
+        }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null && onImportSettings != null) {
+            runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }
+                .getOrNull()?.let(onImportSettings)
+        }
+    }
     val notifications = android.Manifest.permission.POST_NOTIFICATIONS
     var pendingNotify by remember { mutableStateOf<((AppSettings) -> AppSettings)?>(null) }
     var notificationHelp by remember { mutableStateOf<NotificationHelp?>(null) }
@@ -197,6 +216,26 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(role = Role.Button) { confirmClearPlatforms = true },
             )
         }
+        if (onExportSettings != null) {
+            entry(SettingsPage.Account, "Export settings backup json save") {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Upload, null) },
+                    headlineContent = { Text("Export settings") },
+                    supportingContent = { Text("Save preferences, highlights, ignores, tags and favorite emotes to a JSON file") },
+                    modifier = Modifier.clickable(role = Role.Button) { exportLauncher.launch("tinyscreen-settings.json") },
+                )
+            }
+        }
+        if (onImportSettings != null) {
+            entry(SettingsPage.Account, "Import settings restore backup json") {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Download, null) },
+                    headlineContent = { Text("Import settings") },
+                    supportingContent = { Text("Restore preferences from a previously exported JSON file") },
+                    modifier = Modifier.clickable(role = Role.Button) { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+                )
+            }
+        }
 
         entry(SettingsPage.Playback, "Preferred platform Kick YouTube Twitch Rumble") {
             ChoiceRow(
@@ -238,6 +277,7 @@ fun SettingsScreen(
             settings.mixWithOtherApps,
         ) { v -> onChange { it.copy(mixWithOtherApps = v) } }
         toggle(SettingsPage.Playback, "Block ads", "Strip stitched Twitch ads and block ad/tracker hosts in web views", settings.adblock) { v -> onChange { it.copy(adblock = v) } }
+        toggle(SettingsPage.Playback, "SponsorBlock", "Skip sponsor, self-promo and intro segments on YouTube VODs", settings.sponsorBlock) { v -> onChange { it.copy(sponsorBlock = v) } }
         entry(SettingsPage.Playback, "Open supported links destiny.gg bigscreen default app") {
             val intent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.fromParts("package", context.packageName, null))
             ListItem(
@@ -285,6 +325,7 @@ fun SettingsScreen(
         toggle(SettingsPage.Chat, "Animated emotes", null, settings.animateEmotes) { v -> onChange { it.copy(animateEmotes = v) } }
         toggle(SettingsPage.Chat, "Greentext", "Colour messages starting with >", settings.greentext) { v -> onChange { it.copy(greentext = v) } }
         toggle(SettingsPage.Chat, "Format embed links", "Turn #kick/… style links into buttons", settings.formatEmbedLinks) { v -> onChange { it.copy(formatEmbedLinks = v) } }
+        toggle(SettingsPage.Chat, "Inline link previews", "Show YouTube titles and thumbnails under chat messages", settings.inlineLinkPreviews) { v -> onChange { it.copy(inlineLinkPreviews = v) } }
         toggle(SettingsPage.Chat, "Show combos", "C-C-C-COMBO counters for repeated emotes", settings.showCombos) { v -> onChange { it.copy(showCombos = v) } }
         toggle(SettingsPage.Chat, "Join/leave notices", null, settings.showJoinLeave) { v -> onChange { it.copy(showJoinLeave = v) } }
         toggle(SettingsPage.Chat, "Whispers in chat", "Show incoming whispers inline in the chat", settings.whispersInChat) { v -> onChange { it.copy(whispersInChat = v) } }
@@ -301,12 +342,23 @@ fun SettingsScreen(
         toggle(SettingsPage.Filters, "Highlight mentions", "Messages that mention you or your highlight words", settings.highlightMentions) { v -> onChange { it.copy(highlightMentions = v) } }
         entry(SettingsPage.Filters, "Highlight words") { WordsRow("Highlight words", settings.highlightWords.sorted()) { editing = "highlight" } }
         entry(SettingsPage.Filters, "Highlighted users") { WordsRow("Highlighted users", settings.highlightNicks.sorted()) { editing = "highlightNicks" } }
-        entry(SettingsPage.Filters, "Tagged users colour color tag") {
-            WordsRow("Tagged users", settings.taggedUsers.sorted().map { it.substringBefore('=') + " (" + it.substringAfter('=', "") + ")" }) { editing = "tags" }
+        entry(SettingsPage.Filters, "Tagged users colour color tag note") {
+            WordsRow(
+                "Tagged users",
+                settings.taggedUsers.sorted().map { raw ->
+                    val nickName = raw.substringBefore('=')
+                    val colorAndNote = raw.substringAfter('=', "")
+                    val colorPart = colorAndNote.substringBefore('|')
+                    val notePart = colorAndNote.substringAfter('|', "").takeIf { it.isNotBlank() }
+                    if (notePart != null) "$nickName ($colorPart · $notePart)" else "$nickName ($colorPart)"
+                },
+            ) { editing = "tags" }
         }
         entry(SettingsPage.Filters, "Ignored users") { WordsRow("Ignored users", settings.ignoredUsers.sorted()) { editing = "ignore" } }
         toggle(SettingsPage.Filters, "Hide mentions of ignored users", null, settings.hideIgnoredMentions) { v -> onChange { it.copy(hideIgnoredMentions = v) } }
-        toggle(SettingsPage.Filters, "Hide NSFW/NSFL links", null, settings.hideNsfw) { v -> onChange { it.copy(hideNsfw = v) } }
+        toggle(SettingsPage.Filters, "Hide NSFW links", null, settings.hideNsfw) { v -> onChange { it.copy(hideNsfw = v) } }
+        toggle(SettingsPage.Filters, "Hide NSFL links", null, settings.hideNsfl) { v -> onChange { it.copy(hideNsfl = v) } }
+        toggle(SettingsPage.Filters, "Blur tagged links", "Hide NSFW, NSFL and spoiler links behind a tap-to-reveal label", settings.blurTaggedLinks) { v -> onChange { it.copy(blurTaggedLinks = v) } }
         toggle(SettingsPage.Filters, "Show removed messages", "Keep messages from muted/banned users, struck through", settings.showRemoved) { v -> onChange { it.copy(showRemoved = v) } }
 
         toggle(SettingsPage.Notifications, "Whisper notifications", "Notify when someone whispers you while the app is in the background", settings.notifyWhispers) { v ->
@@ -314,6 +366,9 @@ fun SettingsScreen(
         }
         toggle(SettingsPage.Notifications, "Highlight notifications", "Notify when you're mentioned while the app is in the background; custom highlight words and users only notify while chat stays connected", settings.notifyHighlights) { v ->
             if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
+        }
+        toggle(SettingsPage.Notifications, "Stream live notifications", "Notify when Destiny goes live while the app is in the background", settings.notifyStreamLive) { v ->
+            if (v) enableNotification { it.copy(notifyStreamLive = true) } else onChange { it.copy(notifyStreamLive = false) }
         }
 
         toggle(SettingsPage.Look, "Chat on the left", "Landscape and unfolded layouts, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
@@ -646,14 +701,18 @@ fun WordListDialog(title: String, initial: Set<String>, onDismiss: () -> Unit, o
 private fun TaggedUsersDialog(initial: Set<String>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
     var tags by remember { mutableStateOf(initial) }
     var nick by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
     var colour by remember { mutableStateOf(ChatRepository.TAG_COLORS.keys.first()) }
     val withInput = {
         val name = nick.trim().lowercase()
-        if (name.isEmpty()) tags else tags.filterNot { it.substringBefore('=') == name }.toSet() + "$name=$colour"
+        val cleanNote = note.trim().replace("|", " ")
+        val encoded = if (cleanNote.isNotEmpty()) "$name=$colour|$cleanNote" else "$name=$colour"
+        if (name.isEmpty()) tags else tags.filterNot { it.substringBefore('=') == name }.toSet() + encoded
     }
     val add = {
         tags = withInput()
         nick = ""
+        note = ""
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -667,13 +726,21 @@ private fun TaggedUsersDialog(initial: Set<String>, onDismiss: () -> Unit, onSav
                         onValueChange = { nick = it.trim() },
                         label = { Text("Username") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { add() }),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = add, enabled = nick.isNotBlank()) { Text("Add") }
                 }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { add() }),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
                 androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 4.dp)) {
                     ChatRepository.TAG_COLORS.forEach { (name, argb) ->
                         val chosen = name == colour
@@ -695,11 +762,14 @@ private fun TaggedUsersDialog(initial: Set<String>, onDismiss: () -> Unit, onSav
                 }
                 androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                     tags.sorted().forEach { tag ->
-                        val argb = ChatRepository.TAG_COLORS[tag.substringAfter('=', "")]
+                        val colorAndNote = tag.substringAfter('=', "")
+                        val argb = ChatRepository.TAG_COLORS[colorAndNote.substringBefore('|')]
+                        val notePart = colorAndNote.substringAfter('|', "").takeIf { it.isNotBlank() }
+                        val label = tag.substringBefore('=') + (notePart?.let { " · $it" } ?: "")
                         InputChip(
                             selected = false,
                             onClick = { tags = tags - tag },
-                            label = { Text(tag.substringBefore('=')) },
+                            label = { Text(label) },
                             leadingIcon = argb?.let { { Box(Modifier.size(12.dp).background(Color(it), CircleShape)) } },
                             trailingIcon = { Icon(Icons.Filled.Close, "Remove") },
                         )

@@ -19,19 +19,23 @@ data class ChatUser(
     val isBot: Boolean get() = "BOT" in roles || "bot" in features || "flair11" in features
     val canPoll: Boolean get() = roles.any { it == "ADMIN" || it == "MODERATOR" || it == "POLLS" }
     val canHost: Boolean get() = roles.any { it == "ADMIN" || it == "MODERATOR" || it == "HOST" }
-    val isSubscriber: Boolean get() = "subscriber" in features
+    val isSubscriber: Boolean get() = "subscriber" in features || (subscription?.tier ?: 0) > 0
+    val isPatreon: Boolean get() = "flair59" in features || subscription?.source.equals("patreon", ignoreCase = true)
     val subTier: Int
-        get() = when {
-            "flair42" in features -> 5
-            "flair8" in features -> 4
-            "flair3" in features -> 3
-            "flair1" in features -> 2
-            "flair13" in features -> 1
-            else -> 0
-        }
+        get() = maxOf(
+            subscription?.tier ?: 0,
+            when {
+                "flair42" in features -> 5
+                "flair8" in features -> 4
+                "flair3" in features -> 3
+                "flair1" in features -> 2
+                "flair13" in features -> 1
+                else -> 0
+            },
+        )
 
     fun canUse(emote: Emote): Boolean =
-        isPrivileged || (emote.minimumSubTier <= subTier && (!emote.twitch || "flair9" in features))
+        isPrivileged || (emote.minimumSubTier <= subTier && (!emote.twitch || "flair9" in features) && (!emote.patreon || isPatreon))
 }
 
 @Serializable
@@ -52,6 +56,7 @@ data class EmoteJson(
     val prefix: String,
     val creator: String? = null,
     val twitch: Boolean = false,
+    val patreon: Boolean = false,
     val minimumSubTier: Int = 0,
     val image: List<AssetImage> = emptyList(),
 )
@@ -100,6 +105,7 @@ data class Emote(
     val sprite: SpriteAnimation?,
     /** background-position x while not animating, e.g. dggL shows one heart from a strip. */
     val restOffset: Int = 0,
+    val patreon: Boolean = false,
 ) {
     /** The box shows part of the image: drawn through a window rather than scaled to fit. */
     val cropped: Boolean get() = sprite != null || width < sheetWidth || restOffset != 0
@@ -206,6 +212,8 @@ data class PaidEvent(
     val amountCents: Long?,
     val audioUrl: String?,
     val url: String?,
+    /** Optional 6×22 Vestaboard character matrix (integer Vestaboard codes per tile). */
+    val board: List<List<Int>>? = null,
 )
 
 data class PinnedMessage(val uuid: String, val nick: String, val text: String, val timestamp: Long, val user: ChatUser?)
@@ -216,6 +224,7 @@ data class PollState(
     val totals: List<Long>,
     val totalVotes: Long,
     val weighted: Boolean,
+    val hidden: Boolean = false,
     val startedBy: String,
     val startMs: Long,
     val durationMs: Long,

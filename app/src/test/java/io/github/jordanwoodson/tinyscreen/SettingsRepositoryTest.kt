@@ -75,6 +75,7 @@ class SettingsRepositoryTest {
         lowLatency = false,
         nativePlayer = false,
         adblock = false,
+        sponsorBlock = false,
         webChat = true,
         platformChatTabs = false,
         hiddenChatPlatforms = setOf("kick", "rumble"),
@@ -87,7 +88,10 @@ class SettingsRepositoryTest {
         highlightMentions = false,
         greentext = false,
         formatEmbedLinks = false,
+        inlineLinkPreviews = true,
         hideNsfw = true,
+        hideNsfl = true,
+        blurTaggedLinks = true,
         showJoinLeave = true,
         showCombos = false,
         highlightWords = setOf("rust", "debate"),
@@ -98,8 +102,10 @@ class SettingsRepositoryTest {
         whispersInChat = false,
         notifyWhispers = true,
         notifyHighlights = true,
+        notifyStreamLive = true,
         chatLines = 1000,
         recentEmotes = listOf("PEPE", "OMEGALUL", "Klappa"),
+        favoriteEmotes = listOf("dggL", "SWEATSTINY"),
     )
 
     @Test
@@ -177,5 +183,14 @@ class SettingsRepositoryTest {
         val read = withTimeout(10_000) { SettingsRepository(store, scope).settings.first { it != AppSettings() } }
         assertEquals("720", read.qualityWifi)
         assertEquals("720", read.qualityMobile)
+    }
+
+    @Test
+    fun exportAndImportJsonRoundTripAllSettings() = runBlocking {
+        val repo = repository()
+        val exported = repo.exportJson(custom)
+        assertTrue(repo.importJson(exported))
+        assertEquals(custom, repo.current())
+        assertFalse(repo.importJson("not valid json"))
     }
 }

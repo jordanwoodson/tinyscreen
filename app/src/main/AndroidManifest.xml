@@ -68,6 +68,22 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <receiver
+            android:name=".chat.NotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widget.TinyscreenWidget"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tinyscreen_widget_info" />
+        </receiver>
+
         <service
             android:name=".player.PlaybackService"
             android:exported="true"

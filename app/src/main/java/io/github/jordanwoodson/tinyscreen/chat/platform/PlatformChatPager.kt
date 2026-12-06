@@ -34,12 +34,14 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -63,6 +65,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -90,13 +93,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.jordanwoodson.tinyscreen.chat.VodChatReplayPane
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.LinkParser
+import io.github.jordanwoodson.tinyscreen.stream.Times
 import io.github.jordanwoodson.tinyscreen.ui.BigscreenViewModel
 import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import io.github.jordanwoodson.tinyscreen.ui.platformIcon
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** DGG-specific actions shown in the chat header and its overflow menu. */
 class DggHeaderActions(
@@ -106,6 +113,8 @@ class DggHeaderActions(
     val onWhispers: () -> Unit,
     /** Null when web chat is active. */
     val onUsers: (() -> Unit)?,
+    /** Null when web chat is active. */
+    val onSearchChat: (() -> Unit)? = null,
     /** Null when web chat is active. */
     val onToggleWatchingOnly: (() -> Unit)?,
     val onLogin: () -> Unit,
@@ -160,9 +169,20 @@ fun PlatformChatPager(
 
     val info by vm.streamInfo.collectAsState()
     val content by vm.content.collectAsState()
+    val vods by vm.vods.collectAsState()
     val found by model.found.collectAsState()
+    val vodStartMs = remember(content, vods) {
+        val embed = (content as? io.github.jordanwoodson.tinyscreen.ui.Content.Embedded)?.embed ?: return@remember null
+        val match = vods.firstOrNull { vod ->
+            !vod.inProgress && (
+                (vod.id != null && embed.matches(vod.platform ?: "youtube", vod.id)) ||
+                    vod.embedUrl?.let { LinkParser.parse(it) }?.matches(embed.platform, embed.id) == true
+                )
+        }
+        Times.parse(match?.streamStartTime)?.toEpochMilli()
+    }
     val options = ChatTabOptions(hidden = settings.hiddenChatPlatforms, otherStreams = settings.otherStreamChatTab)
-    val computed = remember(info, content, found, options) { PlatformChats.tabs(info, content, found, options) }
+    val computed = remember(info, content, found, options, vodStartMs) { PlatformChats.tabs(info, content, found, options, vodStartMs) }
     val tabs = computed.tabs
     val currentTabs by rememberUpdatedState(tabs)
     LaunchedEffect(computed.lookups) { model.lookUp(computed.lookups) }
@@ -212,7 +232,7 @@ fun PlatformChatPager(
                 },
             )
         }
-        ChatPages(pager, tabs, model, dggChat, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
+        ChatPages(pager, tabs, model, settings, dggChat, onOpenEmbed, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
     }
 
     // Kept, not dismissed, while chat is out of sight (picture-in-picture)
@@ -225,7 +245,9 @@ private fun ChatPages(
     pager: PagerState,
     tabs: List<ChatTab>,
     model: PlatformChatViewModel,
+    settings: AppSettings,
     dggChat: @Composable (Modifier) -> Unit,
+    onOpenEmbed: (Embed) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier,
 ) {
@@ -238,6 +260,13 @@ private fun ChatPages(
     ) { page ->
         when (val tab = tabs.getOrNull(page)) {
             ChatTab.Dgg -> dggChat(Modifier.fillMaxSize())
+            is ChatTab.VodReplay -> VodChatReplayPane(
+                vodStartMs = tab.vodStartMs,
+                settings = settings,
+                onOpenEmbed = onOpenEmbed,
+                onOpenUrl = onOpenUrl,
+                modifier = Modifier.fillMaxSize(),
+            )
             is ChatTab.Platform -> PlatformChatPage(tab, model, current = pager.currentPage == page, onOpenUrl = onOpenUrl)
             null -> Unit
         }
@@ -255,7 +284,9 @@ private fun PlatformChatPage(tab: ChatTab.Platform, model: PlatformChatViewModel
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = created && current && onScreen && LocalPanelsVisible.current && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     val signIn by model.signIn.collectAsState()
-    val signedIn = remember(signIn) { signedIn(tab.platform) }
+    val signedIn by produceState<Boolean?>(initialValue = null, signIn, tab.platform) {
+        value = withContext(Dispatchers.IO) { signedIn(tab.platform) }
+    }
     Column(Modifier.fillMaxSize().background(Color.Black).onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
         if (signedIn == false && tab.platform == "youtube" && !model.youTubeHintDismissed) {
             YouTubeAppHint(tab, onOpenUrl, onDismiss = { model.youTubeHintDismissed = true })
@@ -384,6 +415,9 @@ private fun ChatTabStrip(
                                 MenuItem("Users", Icons.Filled.People) { dismiss(); openUsers() }
                             }
                         }
+                        dgg.onSearchChat?.let { searchChat ->
+                            MenuItem("Search chat", Icons.Filled.Search) { dismiss(); searchChat() }
+                        }
                         dgg.onToggleWatchingOnly?.let { toggleWatching ->
                             DropdownMenuItem(
                                 text = { Text("Same stream only") },
@@ -444,12 +478,14 @@ private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
     ) {
         when (tab) {
             ChatTab.Dgg -> Icon(Icons.AutoMirrored.Filled.Chat, null, tint = fg, modifier = Modifier.size(14.dp))
+            is ChatTab.VodReplay -> Icon(Icons.Filled.History, null, tint = fg, modifier = Modifier.size(14.dp))
             is ChatTab.Platform -> platformIcon(tab.platform)?.let { Icon(painterResource(it), null, tint = fg, modifier = Modifier.size(14.dp)) }
         }
         Spacer(Modifier.width(5.dp))
         Text(
             when (tab) {
                 ChatTab.Dgg -> "DGG"
+                is ChatTab.VodReplay -> "VOD Chat"
                 is ChatTab.Platform -> tab.label
             },
             color = fg,
