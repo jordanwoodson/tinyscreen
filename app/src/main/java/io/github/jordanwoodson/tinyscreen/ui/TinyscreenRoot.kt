@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -56,6 +58,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -515,6 +518,7 @@ private fun MainScreen(
                         androidx.compose.material3.ListItem(
                             headlineContent = { Text(vod.title) },
                             supportingContent = { Text("${vod.embed.platformName} · ${io.github.jordanwoodson.tinyscreen.player.formatDuration(vod.positionMs)}") },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier.clickable { historyOpen = false; vm.resumeVod(vod) },
                         )
                     }
@@ -726,13 +730,13 @@ private fun PortraitLayout(
         if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
         add(
             if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { onChatOnly(false) }
-            else ChatBarItem("Chat only", Icons.AutoMirrored.Filled.Chat) { onChatOnly(true) },
+            else ChatBarItem("Chat only", Icons.Filled.TvOff) { onChatOnly(true) },
         )
     }
     val quickToggle = if (chatOnly) {
         ChatBarItem("Show video", Icons.Filled.SmartDisplay, checked = true) { onChatOnly(false) }
     } else {
-        ChatBarItem("Chat only", Icons.AutoMirrored.Filled.Chat, checked = false) { onChatOnly(true) }
+        ChatBarItem("Chat only", Icons.Filled.TvOff, checked = false) { onChatOnly(true) }
     }
     val bar = ChatBar(onMenu, onReconnect, items, dgg = dgg, quickAction = quickToggle)
 
@@ -769,8 +773,9 @@ private fun PortraitLayout(
                         TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = onOpenEmbed)
                     }
                 }
-                Box(Modifier.layoutId(PortraitPart.Chat)) {
-                    chat(Modifier.fillMaxSize(), bar)
+                Column(Modifier.layoutId(PortraitPart.Chat)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    chat(Modifier.weight(1f).fillMaxWidth(), bar)
                 }
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -988,6 +993,24 @@ private fun StreamArea(
                     // Android ignores orientation requests in split-screen
                     onToggleFullscreen = if (host.canFullscreen) { { host.setFullscreen(!isFullscreen) } } else null,
                     onEnterPip = host::enterPip,
+                    controlsConfig = settings.playerControls,
+                    customPresets = settings.customPlayerPresets,
+                    lowLatency = settings.lowLatency,
+                    onUpdateControls = { update ->
+                        graph.settings.launchUpdate(graph.scope) { it.copy(playerControls = update(it.playerControls).sanitized()) }
+                    },
+                    onApplyPreset = { preset ->
+                        graph.settings.launchUpdate(graph.scope) { it.applyPlayerPreset(preset) }
+                    },
+                    onApplyCustomPreset = { custom ->
+                        graph.settings.launchUpdate(graph.scope) { it.applyCustomPlayerPreset(custom) }
+                    },
+                    onSaveCustomPreset = { name ->
+                        graph.settings.launchUpdate(graph.scope) { it.withSavedPlayerPreset(name) }
+                    },
+                    onToggleLowLatency = { enabled ->
+                        graph.settings.launchUpdate(graph.scope) { it.copy(lowLatency = enabled) }
+                    },
                     chatVisible = chatVisible,
                     onToggleChat = onToggleChat,
                     onMenu = onMenu.takeIf { chatHidden },
@@ -1056,15 +1079,19 @@ private fun MiniPlayerBar(vm: BigscreenViewModel, webEmbed: WebEmbedHolder, onEx
         Icon(Icons.Filled.Tv, null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(8.dp))
         Text(titleFor(content) ?: content.embed?.displayId ?: "Destiny is offline", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontSize = 13.sp)
-        IconButton(onClick = {
-            when {
-                web -> webEmbed.togglePlayback()
-                playing -> vm.player.player.pause()
-                // resume() also picks up again after the sleep timer stopped the player
-                else -> vm.player.resume()
+        if (content is Content.Offline) {
+            Icon(Icons.Filled.ExpandMore, "Show stream", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+        } else {
+            IconButton(onClick = {
+                when {
+                    web -> webEmbed.togglePlayback()
+                    playing -> vm.player.player.pause()
+                    // resume() also picks up again after the sleep timer stopped the player
+                    else -> vm.player.resume()
+                }
+            }) {
+                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play")
             }
-        }) {
-            Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play")
         }
     }
 }
@@ -1145,6 +1172,7 @@ private fun LandscapeLayout(
                             val embeds by vm.embeds.collectAsState()
                             val content by vm.content.collectAsState()
                             TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = { vm.setEmbed(it) })
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                         chat(Modifier.weight(1f).fillMaxWidth(), bar)
                     }

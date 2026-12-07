@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +66,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -228,7 +231,7 @@ fun StreamControls(
     val more: @Composable () -> Unit = {
         var menu by remember { mutableStateOf(false) }
         Box {
-            IconButton(onClick = { menu = true }, modifier = if (collapsible && !showFull) Modifier.size(38.dp) else Modifier) {
+            IconButton(onClick = { menu = true }, modifier = if (collapsible && !showFull) Modifier.size(40.dp) else Modifier) {
                 Icon(Icons.Filled.MoreVert, "More", modifier = if (collapsible && !showFull) Modifier.size(19.dp) else Modifier)
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -326,31 +329,21 @@ fun StreamControls(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (canGoBack) {
-                IconButton(onClick = onGoBack, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous stream", modifier = Modifier.size(18.dp))
-                }
-            }
-            if (canGoForward) {
-                IconButton(onClick = onGoForward, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next stream", modifier = Modifier.size(18.dp))
-                }
-            }
-            if (content is Content.Embedded) {
-                IconButton(onClick = onCloseEmbed, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Close, "Close Embed", modifier = Modifier.size(18.dp))
-                }
-            } else if (content is Content.Live && content.allLive.size >= 2) {
-                IconButton(onClick = onChangePlatform, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.SyncAlt, "Change Platform", modifier = Modifier.size(18.dp))
-                }
-            }
             Icon(
                 Icons.Filled.ExpandMore,
                 "Show stream details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.padding(horizontal = 4.dp).size(18.dp),
             )
+            if (content is Content.Embedded) {
+                IconButton(onClick = onCloseEmbed, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Close, "Close Embed", modifier = Modifier.size(19.dp))
+                }
+            } else if (content is Content.Live && content.allLive.size >= 2) {
+                IconButton(onClick = onChangePlatform, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.SyncAlt, "Change Platform", modifier = Modifier.size(19.dp))
+                }
+            }
             more()
         }
         return
@@ -562,11 +555,17 @@ fun BrowsePane(
     modifier: Modifier = Modifier,
     /** Long-press on an item when unfolded opens it in the secondary dual-stream slot. */
     onSecondary: ((Embed) -> Unit)? = null,
+    recentVods: List<RecentVod> = emptyList(),
+    bookmarks: List<VodBookmark> = emptyList(),
+    onResumeVod: ((RecentVod) -> Unit)? = null,
+    onOpenBookmark: ((VodBookmark) -> Unit)? = null,
+    onRemoveBookmark: ((String) -> Unit)? = null,
+    backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
 ) {
     val scheme = MaterialTheme.colorScheme
     val pastStreams = vods.filter { it.embedUrl != null && !it.inProgress }
     val uploads = videos.filter { it.embedUrl != null }
-    BoxWithConstraints(modifier.background(scheme.surfaceContainerLow)) {
+    BoxWithConstraints(modifier.background(backgroundColor)) {
         val cards = maxWidth >= SHELF_CARDS_MIN_WIDTH
         // Out of 12 grid columns, so cards and the rows two abreast share one grid
         val cardSpan = if (!cards) SHELF_COLUMNS else SHELF_COLUMNS / shelfCardColumns(maxWidth)
@@ -584,6 +583,42 @@ fun BrowsePane(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
                 )
+            }
+            if (recentVods.isNotEmpty() && onResumeVod != null) {
+                header("Continue watching")
+                item(key = "continue-watching-row", span = { GridItemSpan(maxLineSpan) }, contentType = "continue-watching") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        recentVods.take(6).forEach { vod ->
+                            Surface(
+                                color = scheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.width(180.dp).clickable { onResumeVod(vod) },
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(vod.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("${vod.embed.platformName} · ${formatDuration(vod.positionMs)}", fontSize = 11.sp, color = scheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (bookmarks.isNotEmpty() && onOpenBookmark != null && onRemoveBookmark != null) {
+                header("Bookmarks")
+                items(bookmarks.take(5), key = { bm -> "bm:${bm.id}" }, span = { GridItemSpan(maxLineSpan) }, contentType = { "bookmark" }) { bm ->
+                    ListItem(
+                        headlineContent = { Text(bm.note.ifBlank { bm.title }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${bm.embed.platformName} · ${formatDuration(bm.positionMs)} · ${bm.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = {
+                            IconButton(onClick = { onRemoveBookmark(bm.id) }) { Icon(Icons.Filled.Delete, "Remove bookmark") }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onOpenBookmark(bm) },
+                    )
+                }
             }
             if (embeds != null) {
                 header("Top embeds")
@@ -682,7 +717,7 @@ fun BrowseSheet(
         if (q.isEmpty()) bookmarks else bookmarks.filter { it.title.contains(q, true) || it.note.contains(q, true) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).imePadding()) {
             Text("Browse", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
             OutlinedTextField(
                 value = query,
@@ -695,49 +730,6 @@ fun BrowseSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            if (q.isEmpty() && recentVods.isNotEmpty()) {
-                Text(
-                    "Continue watching",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
-                )
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    recentVods.take(6).forEach { vod ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.width(180.dp).clickable { onDismiss(); onResumeVod(vod) },
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(vod.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text("${vod.embed.platformName} · ${formatDuration(vod.positionMs)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-            if (filteredBookmarks.isNotEmpty()) {
-                Text(
-                    "Bookmarks",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
-                )
-                filteredBookmarks.take(5).forEach { bm ->
-                    ListItem(
-                        headlineContent = { Text(bm.note.ifBlank { bm.title }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text("${bm.embed.platformName} · ${formatDuration(bm.positionMs)} · ${bm.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingContent = {
-                            IconButton(onClick = { onRemoveBookmark(bm.id) }) { Icon(Icons.Filled.Delete, "Remove bookmark") }
-                        },
-                        modifier = Modifier.clickable { onDismiss(); onOpenBookmark(bm) },
-                    )
-                }
-            }
             BrowsePane(
                 embeds = filteredEmbeds,
                 vods = filteredVods,
@@ -745,6 +737,12 @@ fun BrowseSheet(
                 current = current,
                 onSelect = { onDismiss(); onSelect(it) },
                 onOpenLink = { onDismiss(); onOpenLink(it) },
+                recentVods = if (q.isEmpty()) recentVods else emptyList(),
+                bookmarks = filteredBookmarks,
+                onResumeVod = { onDismiss(); onResumeVod(it) },
+                onOpenBookmark = { onDismiss(); onOpenBookmark(it) },
+                onRemoveBookmark = onRemoveBookmark,
+                backgroundColor = Color.Transparent,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
@@ -907,12 +905,26 @@ fun OfflinePanel(vod: LatestVod?, onOpenVod: (String) -> Unit, modifier: Modifie
                         Text(fromNow(Times.parse(vod.streamEndTime)), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
                     }
                     Row(Modifier.padding(top = 6.dp)) {
-                        AsyncImage(
-                            model = vod.mediumThumbnailUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)),
-                        )
+                        Box(
+                            Modifier
+                                .width(96.dp)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            platformIcon(vod.platform ?: "")?.let {
+                                Icon(painterResource(it), null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+                            }
+                            if (vod.mediumThumbnailUrl != null) {
+                                AsyncImage(
+                                    model = vod.mediumThumbnailUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                        }
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -945,7 +957,14 @@ fun BlockedPanel(reason: String, onClose: (() -> Unit)?, modifier: Modifier = Mo
         }
         // The way out is here too: sideways on a phone, the Close Embed button under the video isn't shown
         if (onClose != null) {
-            FilledTonalButton(onClick = onClose, modifier = Modifier.padding(top = 10.dp)) { Text("Back to Destiny's stream") }
+            FilledTonalButton(
+                onClick = onClose,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.padding(top = 10.dp),
+            ) { Text("Back to Destiny's stream") }
         }
     }
 }

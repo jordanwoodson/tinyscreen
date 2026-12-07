@@ -12,15 +12,22 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,11 +49,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
@@ -58,26 +72,34 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,24 +115,29 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +145,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
@@ -125,13 +153,26 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
+import io.github.jordanwoodson.tinyscreen.settings.CustomPlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.GestureScope
+import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
+import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
+import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.Quality
-import kotlinx.coroutines.Job
+import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val Scrim = Color.Black.copy(alpha = 0.45f)
+private val Scrim = Color.Black.copy(alpha = 0.58f)
 private val LiveRed = Color(0xFFE53935)
+private val SpeedChoices = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+private data class SeekFeedback(val left: Boolean, val text: String)
+private data class ScrubPreview(val targetMs: Long, val deltaMs: Long)
+
+private enum class DragMode { Undecided, VerticalLeft, VerticalRight, Horizontal }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -144,9 +185,16 @@ fun VideoPlayer(
     adBreak: Boolean,
     /** Null where the phone can't be turned (split-screen, large screens), which hides the button. */
     onToggleFullscreen: (() -> Unit)?,
-    onLock: (() -> Unit)? = null,
     onEnterPip: () -> Unit,
     modifier: Modifier = Modifier,
+    controlsConfig: PlayerControlsConfig = PlayerPreset.Xtra.config,
+    customPresets: List<CustomPlayerPreset> = emptyList(),
+    lowLatency: Boolean = true,
+    onUpdateControls: ((PlayerControlsConfig) -> PlayerControlsConfig) -> Unit = {},
+    onApplyPreset: (PlayerPreset) -> Unit = {},
+    onApplyCustomPreset: (CustomPlayerPreset) -> Unit = {},
+    onSaveCustomPreset: (String) -> Unit = {},
+    onToggleLowLatency: (Boolean) -> Unit = {},
     chatVisible: Boolean? = null,
     onToggleChat: (() -> Unit)? = null,
     /** Opens the app menu; offered where nothing else on screen does (landscape with chat hidden). */
@@ -158,20 +206,26 @@ fun VideoPlayer(
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsFocused by remember { mutableStateOf(false) }
+    var seekingBar by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
     var showUnlockHint by remember { mutableStateOf(false) }
-    var holding2x by remember { mutableStateOf(false) }
+    var holdingSpeed by remember { mutableFloatStateOf(0f) }
     var speedBeforeHold by remember { mutableFloatStateOf(1f) }
-    val state = rememberPlayerUiState(holder.player, progress = controlsVisible)
+    val state = rememberPlayerUiState(holder.player, progress = controlsVisible || controlsConfig.showStatsOverlay)
     val scope = rememberCoroutineScope()
-    var zoomed by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var hideJob by remember { mutableStateOf<Job?>(null) }
-    var seekFeedback by remember { mutableStateOf<String?>(null) }
+    var settingsPage by remember { mutableStateOf<String?>(null) }
+    var seekFeedback by remember { mutableStateOf<SeekFeedback?>(null) }
+    var statusPill by remember { mutableStateOf<String?>(null) }
     var gestureLevel by remember { mutableStateOf<Pair<ImageVector, Float>?>(null) }
+    var scrubPreview by remember { mutableStateOf<ScrubPreview?>(null) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(isFullscreen) { if (!isFullscreen) locked = false }
+    val currentConfig by rememberUpdatedState(controlsConfig)
+    val currentFullscreen by rememberUpdatedState(isFullscreen)
+    val currentInPip by rememberUpdatedState(inPip)
+    val currentLocked by rememberUpdatedState(locked)
+
+    LaunchedEffect(inPip) { if (inPip) locked = false }
     LaunchedEffect(showUnlockHint) {
         if (showUnlockHint) {
             delay(2_500)
@@ -189,6 +243,11 @@ fun VideoPlayer(
         interactionTick++
         controlsVisible = true
     }
+
+    fun flashStatus(label: String) {
+        statusPill = label
+    }
+
     val taps = remember { TapTracker() }
 
     val context = LocalContext.current
@@ -199,17 +258,36 @@ fun VideoPlayer(
         accessibility.addTouchExplorationStateChangeListener(listener)
         onDispose { accessibility.removeTouchExplorationStateChangeListener(listener) }
     }
-    LaunchedEffect(controlsVisible, controlsFocused, interactionTick, state.isPlaying, showSettings, touchExploration) {
-        if (touchExploration) { controlsVisible = true; return@LaunchedEffect }
-        if (controlsVisible && !controlsFocused && state.isPlaying && !showSettings) {
-            delay(3_500)
+    LaunchedEffect(
+        controlsVisible,
+        controlsFocused,
+        seekingBar,
+        interactionTick,
+        state.isPlaying,
+        settingsPage,
+        touchExploration,
+        controlsConfig.controlsTimeoutMs,
+    ) {
+        if (touchExploration) {
+            controlsVisible = true
+            return@LaunchedEffect
+        }
+        val timeout = controlsConfig.controlsTimeoutMs
+        if (timeout > 0L && controlsVisible && !controlsFocused && !seekingBar && state.isPlaying && settingsPage == null) {
+            delay(timeout)
             controlsVisible = false
         }
     }
     LaunchedEffect(seekFeedback) {
         if (seekFeedback != null) {
-            delay(700)
+            delay(750)
             seekFeedback = null
+        }
+    }
+    LaunchedEffect(statusPill) {
+        if (statusPill != null) {
+            delay(1_200)
+            statusPill = null
         }
     }
     LaunchedEffect(gestureLevel) {
@@ -219,48 +297,84 @@ fun VideoPlayer(
         }
     }
 
-    // The swipe-to-dim gesture only exists in fullscreen; hand brightness back to the system after
-    DisposableEffect(isFullscreen) { onDispose { resetBrightness(context) } }
+    // Hand window brightness back to the system when leaving fullscreen or disposing the player
+    DisposableEffect(isFullscreen, controlsConfig.swipeBrightnessVolume) {
+        onDispose { resetBrightness(context) }
+    }
+
+    val captions by holder.languages.captions.collectAsState()
+    val audioOnly by holder.audioOnly.collectAsState()
+    val selectedQuality by holder.selectedQuality.collectAsState()
+    val activeQuality by holder.activeQuality.collectAsState()
+    val sleepEndsAt by holder.sleepTimerEndsAt.collectAsState()
+    val droppedFrames by holder.droppedFrames.collectAsState()
+    val bytesTransferred by holder.bytesTransferred.collectAsState()
+    val playingQuality = remember(state.videoSize) { holder.playingQualityLabel() }
+
+    val qualityChipLabel = remember(audioOnly, selectedQuality, activeQuality, playingQuality) {
+        when {
+            audioOnly -> "Audio"
+            selectedQuality != null -> selectedQuality!!.label.substringBefore(" ·")
+            playingQuality != null -> playingQuality
+            activeQuality == Quality.AUTO -> "Auto"
+            else -> Quality.label(activeQuality)
+        }
+    }
+
+    val contentScale = when (if (inPip) VideoResizeMode.Fit else controlsConfig.resizeMode) {
+        VideoResizeMode.Fit -> ContentScale.Fit
+        VideoResizeMode.Fill -> ContentScale.Crop
+        VideoResizeMode.Stretch -> ContentScale.FillBounds
+        VideoResizeMode.FitWidth -> ContentScale.FillWidth
+    }
+
     Box(
         modifier
             .background(Color.Black)
-            .then(if (!inPip && !controlsVisible) Modifier.semantics {
-                contentDescription = "Show player controls"
-                role = Role.Button
-                onClick(label = "Show player controls") { poke(); true }
-            } else Modifier)
-            .pointerInput(locked) {
-                // A tap acts at once: waiting to see whether a second one follows (as onDoubleTap does)
-                // delays every show and hide of the controls. A second tap in the same third of the
-                // video takes back what the first did and seeks or pauses; further taps keep seeking.
+            .then(
+                if (!inPip && !controlsVisible) {
+                    Modifier.semantics {
+                        contentDescription = "Show player controls"
+                        role = Role.Button
+                        onClick(label = "Show player controls") { poke(); true }
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .pointerInput(Unit) {
+                // Single tap acts immediately; a second tap in the same third rewinds/forwards or
+                // toggles play/pause. Holding boosts speed to the configured holdSpeed.
                 detectTapGestures(
                     onPress = {
-                        if (!locked && !inPip && state.canSeek && state.isPlaying) {
+                        val cfg = currentConfig
+                        if (!currentLocked && !currentInPip && cfg.holdSpeed > 0f && state.canSeek && state.isPlaying) {
                             val job = scope.launch {
                                 delay(380)
                                 speedBeforeHold = holder.player.playbackParameters.speed
-                                holder.player.setPlaybackSpeed(2f)
-                                holding2x = true
+                                holder.player.setPlaybackSpeed(cfg.holdSpeed)
+                                holdingSpeed = cfg.holdSpeed
                             }
                             try {
                                 tryAwaitRelease()
                             } finally {
                                 job.cancel()
-                                if (holding2x) {
-                                    holding2x = false
+                                if (holdingSpeed > 0f) {
+                                    holdingSpeed = 0f
                                     holder.player.setPlaybackSpeed(speedBeforeHold)
                                 }
                             }
                         }
                     },
                     onTap = { offset ->
-                        if (locked) {
+                        if (currentLocked) {
                             showUnlockHint = true
                             return@detectTapGestures
                         }
+                        val cfg = currentConfig
                         val now = SystemClock.uptimeMillis()
                         val zone = (offset.x / (size.width / 3f)).toInt().coerceIn(0, 2)
-                        val zoneActionable = zone == 1 || state.canSeek
+                        val zoneActionable = zone == 1 || (cfg.doubleTapSeek && state.canSeek)
                         val again = zoneActionable && zone == taps.zone &&
                             now - taps.at <= viewConfiguration.doubleTapTimeoutMillis
                         taps.at = now
@@ -273,86 +387,169 @@ fun VideoPlayer(
                         }
                         controlsVisible = taps.visibleBefore
                         interactionTick++
+                        val stepSec = cfg.seekStepSeconds
                         when (zone) {
                             0 -> {
-                                holder.player.seekBack(); taps.seeked += 10; seekFeedback = "−${taps.seeked}s"
+                                holder.seekBy(-stepSec * 1_000L)
+                                taps.seeked += stepSec
+                                seekFeedback = SeekFeedback(left = true, text = "−${taps.seeked}s")
                             }
                             2 -> {
-                                holder.player.seekForward(); taps.seeked += 10; seekFeedback = "+${taps.seeked}s"
+                                holder.seekBy(stepSec * 1_000L)
+                                taps.seeked += stepSec
+                                seekFeedback = SeekFeedback(left = false, text = "+${taps.seeked}s")
                             }
                             else -> {
                                 if (state.playWhenReady) holder.player.pause() else holder.resume()
-                                // A third tap starts over instead of toggling again
                                 taps.zone = -1
                             }
                         }
                     },
                 )
             }
-            .pointerInput(locked) {
-                if (!locked) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        if (zoom > 1.08f) zoomed = true else if (zoom < 0.92f) zoomed = false
+            .pointerInput(Unit) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    if (currentLocked || currentInPip || !currentConfig.pinchResize) return@detectTransformGestures
+                    if (zoom > 1.12f && currentConfig.resizeMode != VideoResizeMode.Fill) {
+                        onUpdateControls { it.copy(resizeMode = VideoResizeMode.Fill) }
+                        flashStatus(VideoResizeMode.Fill.label)
+                    } else if (zoom < 0.88f && currentConfig.resizeMode != VideoResizeMode.Fit) {
+                        onUpdateControls { it.copy(resizeMode = VideoResizeMode.Fit) }
+                        flashStatus(VideoResizeMode.Fit.label)
                     }
                 }
             }
-            .then(
-                if (isFullscreen && !inPip && !locked) {
-                    Modifier.pointerInput(Unit) {
-                        var accumulated = 0f
-                        var onLeft = false
-                        detectVerticalDragGestures(
-                            onDragStart = { start ->
-                                accumulated = 0f
-                                onLeft = start.x < size.width / 2f
-                            },
-                            onVerticalDrag = { change, dy ->
-                                accumulated -= dy / size.height
-                                change.consume()
-                                if (onLeft) {
-                                    val level = adjustBrightness(context, accumulated)
-                                    accumulated = 0f
-                                    gestureLevel = Icons.Filled.Brightness6 to level
-                                } else {
-                                    val level = adjustVolume(context, accumulated)
-                                    if (level != null) {
-                                        accumulated = 0f
-                                        gestureLevel = Icons.AutoMirrored.Filled.VolumeUp to level
-                                    }
-                                }
-                            },
-                        )
+            .pointerInput(Unit) {
+                // Unified single-finger drag gesture: locks onto vertical (brightness/volume) or
+                // horizontal (scrub seek) once past touch slop so the two never compete.
+                val edgeGuardPx = 24.dp.toPx()
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (currentInPip || currentLocked) return@awaitEachGesture
+                    val cfg = currentConfig
+                    val verticalAllowed = when (cfg.swipeBrightnessVolume) {
+                        GestureScope.Off -> false
+                        GestureScope.FullscreenOnly -> currentFullscreen
+                        GestureScope.Always -> true
                     }
-                } else {
-                    Modifier
-                },
-            ),
+                    val horizontalAllowed = cfg.swipeSeek && state.canSeek
+                    if (!verticalAllowed && !horizontalAllowed) return@awaitEachGesture
+                    if (down.position.y < edgeGuardPx || down.position.y > size.height - edgeGuardPx) return@awaitEachGesture
+
+                    var mode = DragMode.Undecided
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var verticalAccum = 0f
+                    var scrubStartPos = 0L
+                    var scrubDuration = 0L
+                    var scrubTarget = 0L
+                    var pointerId = down.id
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (event.changes.count { it.pressed } > 1) {
+                            scrubPreview = null
+                            return@awaitEachGesture
+                        }
+                        if (!change.pressed) {
+                            if (mode == DragMode.Horizontal) {
+                                holder.player.seekTo(scrubTarget)
+                                scrubPreview = null
+                                interactionTick++
+                            }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        if (delta == Offset.Zero) continue
+
+                        if (mode == DragMode.Undecided) {
+                            totalDx += delta.x
+                            totalDy += delta.y
+                            if (abs(totalDx) < slop && abs(totalDy) < slop) continue
+                            mode = if (abs(totalDx) > abs(totalDy)) {
+                                if (!horizontalAllowed) return@awaitEachGesture
+                                scrubStartPos = holder.player.currentPosition.coerceAtLeast(0L)
+                                scrubDuration = holder.player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return@awaitEachGesture
+                                scrubTarget = scrubStartPos
+                                totalDx = 0f
+                                DragMode.Horizontal
+                            } else {
+                                if (!verticalAllowed) return@awaitEachGesture
+                                if (down.position.x < size.width / 2f) DragMode.VerticalLeft else DragMode.VerticalRight
+                            }
+                        }
+
+                        change.consume()
+                        when (mode) {
+                            DragMode.VerticalLeft -> {
+                                verticalAccum -= delta.y / size.height.coerceAtLeast(1)
+                                val level = adjustBrightness(context, verticalAccum)
+                                verticalAccum = 0f
+                                gestureLevel = Icons.Filled.Brightness6 to level
+                            }
+                            DragMode.VerticalRight -> {
+                                verticalAccum -= delta.y / size.height.coerceAtLeast(1)
+                                val level = adjustVolume(context, verticalAccum)
+                                if (level != null) {
+                                    verticalAccum = 0f
+                                    gestureLevel = Icons.AutoMirrored.Filled.VolumeUp to level
+                                }
+                            }
+                            DragMode.Horizontal -> {
+                                totalDx += delta.x
+                                // Full player width scrubs up to 3 minutes (or full clip if shorter)
+                                val spanMs = scrubDuration.coerceIn(30_000L, 180_000L)
+                                val deltaMs = ((totalDx / size.width.coerceAtLeast(1)) * spanMs).roundToLong()
+                                scrubTarget = (scrubStartPos + deltaMs).coerceIn(0L, scrubDuration)
+                                scrubPreview = ScrubPreview(targetMs = scrubTarget, deltaMs = scrubTarget - scrubStartPos)
+                            }
+                            DragMode.Undecided -> Unit
+                        }
+                    }
+                    scrubPreview = null
+                }
+            },
     ) {
         val surfaceKey by holder.surfaceKey.collectAsState()
-        // A fresh surface per stream keeps a new aspect ratio from inheriting the old buffer size
         androidx.compose.runtime.key(surfaceKey) {
             ContentFrame(
                 player = holder.player,
                 modifier = Modifier.fillMaxSize(),
                 surfaceType = SURFACE_TYPE_SURFACE_VIEW,
-                contentScale = if (zoomed && !inPip) ContentScale.Crop else ContentScale.Fit,
+                contentScale = contentScale,
             )
         }
 
-        val audioOnly by holder.audioOnly.collectAsState()
         if (audioOnly) {
-            // Muxed streams keep playing their smallest rendition; cover it
             Box(Modifier.fillMaxSize().background(Color.Black))
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Filled.Headphones, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(48.dp))
-                if (!inPip) Text("Audio only", color = Color.White.copy(alpha = 0.7f))
+                Icon(Icons.Filled.Headphones, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(48.dp))
+                if (!inPip) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Audio only", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 
-        CaptionOverlay(holder.player, Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) 56.dp else 0.dp))
+        CaptionOverlay(holder.player, Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) 60.dp else 0.dp))
+
+        if (controlsConfig.showStatsOverlay && !inPip) {
+            StatsHudOverlay(
+                holder = holder,
+                state = state,
+                audioOnly = audioOnly,
+                lowLatency = lowLatency,
+                droppedFrames = droppedFrames,
+                bytesTransferred = bytesTransferred,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, top = if (controlsVisible && !locked) 48.dp else 8.dp),
+            )
+        }
 
         val recovery by holder.recovery.collectAsState()
-        // Automatic retries show as buffering; the error only once they've stopped or wait for a network
         val retrying = state.error != null && recovery == Recovery.Retrying
         if (adBreak) {
             Surface(
@@ -370,22 +567,94 @@ fun VideoPlayer(
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(if (inPip) 28.dp else 44.dp), color = Color.White)
         }
 
-        seekFeedback?.let {
-            Text(
-                it,
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Center).background(Scrim, CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
-            )
-        }
-        gestureLevel?.let { (icon, level) ->
-            Surface(color = Scrim, shape = RoundedCornerShape(12.dp), modifier = Modifier.align(Alignment.Center)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${(level * 100).toInt()}%", color = Color.White)
+        seekFeedback?.let { fb ->
+            Surface(
+                color = Scrim,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(if (fb.left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 36.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (fb.left) {
+                        Icon(Icons.Filled.FastRewind, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(fb.text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (!fb.left) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
                 }
+            }
+        }
+
+        scrubPreview?.let { preview ->
+            val sign = if (preview.deltaMs >= 0) "+" else "−"
+            val deltaLabel = "$sign${formatDuration(abs(preview.deltaMs))}"
+            Surface(
+                color = Color.Black.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        formatDuration(preview.targetMs),
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        deltaLabel,
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
+        gestureLevel?.let { (icon, level) ->
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    LinearProgressIndicator(
+                        progress = { level.coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.25f),
+                        modifier = Modifier.width(88.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("${(level * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        statusPill?.let { text ->
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+            ) {
+                Text(
+                    text,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
             }
         }
 
@@ -403,7 +672,6 @@ fun VideoPlayer(
                     Text(headline, color = Color.White, fontWeight = FontWeight.Bold)
                     Text(detail, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, textAlign = TextAlign.Center)
                     if (recovery != Recovery.WaitingForNetwork && recovery != Recovery.Offline) {
-                        // Kept small for bug reports; the sentence above is the explanation
                         Text("Error ${err.errorCode}", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -416,15 +684,22 @@ fun VideoPlayer(
             }
         }
 
-        if (holding2x) {
+        if (holdingSpeed > 0f) {
             Surface(
-                color = Scrim,
+                color = Color.Black.copy(alpha = 0.8f),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
             ) {
-                Text("2× speed", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                Text(
+                    "${PlayerControlsConfig.formatHoldSpeed(holdingSpeed)} speed",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
             }
         }
+
         if (skippedLabel != null && !inPip) {
             Surface(
                 color = Color.Black.copy(alpha = 0.8f),
@@ -439,6 +714,7 @@ fun VideoPlayer(
                 }
             }
         }
+
         if (locked && showUnlockHint && !inPip) {
             FilledTonalButton(
                 onClick = { locked = false; showUnlockHint = false; poke() },
@@ -457,30 +733,87 @@ fun VideoPlayer(
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize().onFocusChanged { controlsFocused = it.hasFocus }.focusGroup(),
             ) {
+                val sleepRemainingMin = sleepEndsAt?.let {
+                    (((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L) + 1L).toInt()
+                }
                 Controls(
                     state = state,
                     holder = holder,
+                    config = controlsConfig,
                     title = title,
                     platformLabel = platformLabel,
+                    qualityLabel = qualityChipLabel,
+                    audioOnly = audioOnly,
+                    lowLatency = lowLatency,
+                    captionsAvailable = captions.isNotEmpty(),
+                    captionsActive = captions.any { it.selected },
+                    sleepRemainingMin = sleepRemainingMin,
                     isFullscreen = isFullscreen,
                     chatVisible = chatVisible,
                     onToggleChat = onToggleChat,
                     onMenu = onMenu,
                     onToggleFullscreen = onToggleFullscreen?.let { toggle -> { poke(); toggle() } },
-                    onLock = if (isFullscreen) ({ locked = true; controlsVisible = false; showUnlockHint = true }) else null,
+                    onLock = { locked = true; controlsVisible = false; showUnlockHint = true },
                     onEnterPip = onEnterPip,
-                    onSettings = { showSettings = true },
-                    onZoom = { zoomed = !zoomed; poke() },
-                    zoomed = zoomed,
+                    onOpenSettingsPage = { page -> settingsPage = page },
+                    onCycleResize = {
+                        val next = controlsConfig.resizeMode.next()
+                        onUpdateControls { it.copy(resizeMode = next) }
+                        flashStatus(next.label)
+                        poke()
+                    },
+                    onToggleAudioOnly = {
+                        val next = !audioOnly
+                        holder.setAudioOnly(next)
+                        flashStatus(if (next) "Audio only" else "Video restored")
+                        poke()
+                    },
+                    onToggleStats = {
+                        val next = !controlsConfig.showStatsOverlay
+                        onUpdateControls { it.copy(showStatsOverlay = next) }
+                        poke()
+                    },
+                    onToggleLowLatency = {
+                        val next = !lowLatency
+                        onToggleLowLatency(next)
+                        flashStatus(if (next) "Low latency on" else "Low latency off")
+                        poke()
+                    },
+                    onCycleBoost = {
+                        val choices = PlayerControlsConfig.audioBoostChoices
+                        val idx = choices.indexOf(controlsConfig.audioBoostDb)
+                        val next = choices[(idx + 1) % choices.size]
+                        onUpdateControls { it.copy(audioBoostDb = next) }
+                        flashStatus("Volume boost: ${PlayerControlsConfig.formatBoost(next)}")
+                        poke()
+                    },
+                    onSeekingChanged = { seekingBar = it },
                     onInteract = ::poke,
-                    onReload = onReload,
+                    onReload = {
+                        onReload()
+                        flashStatus("Reloading stream")
+                        poke()
+                    },
                 )
             }
         }
     }
 
-    if (showSettings) {
-        PlayerSettingsSheet(holder = holder, state = state, onDismiss = { showSettings = false })
+    settingsPage?.let { initial ->
+        PlayerSettingsSheet(
+            holder = holder,
+            state = state,
+            config = controlsConfig,
+            customPresets = customPresets,
+            lowLatency = lowLatency,
+            initialPage = initial,
+            onUpdateControls = onUpdateControls,
+            onApplyPreset = onApplyPreset,
+            onApplyCustomPreset = onApplyCustomPreset,
+            onSaveCustomPreset = onSaveCustomPreset,
+            onToggleLowLatency = onToggleLowLatency,
+            onDismiss = { settingsPage = null },
+        )
     }
 }
 
@@ -492,33 +825,118 @@ private class TapTracker {
     var seeked = 0
 }
 
+@OptIn(UnstableApi::class)
+@Composable
+private fun StatsHudOverlay(
+    holder: PlayerHolder,
+    state: PlayerUiState,
+    audioOnly: Boolean,
+    lowLatency: Boolean,
+    droppedFrames: Int,
+    bytesTransferred: Long,
+    modifier: Modifier = Modifier,
+) {
+    val v = state.videoSize
+    val fmt = holder.player.videoFormat
+    val line1 = buildString {
+        if (audioOnly) {
+            append("Audio only")
+        } else if (v.width > 0) {
+            append("${v.width}×${v.height}")
+            if (fmt != null && fmt.frameRate > 0) append(" @ ${fmt.frameRate.toInt()}fps")
+            val codec = friendlyCodecName(fmt?.sampleMimeType, fmt?.codecs)
+            if (codec != null) append(" · $codec")
+        } else {
+            append("Connecting…")
+        }
+    }
+    val line2 = buildString {
+        if (fmt != null && fmt.bitrate > 0) {
+            append(formatBitrate(fmt.bitrate))
+            append(" · ")
+        }
+        append("Buf ${"%.1f".format(state.bufferedAheadMs / 1000f)}s")
+        append(" · Drop $droppedFrames")
+    }
+    val line3 = buildString {
+        if (state.isLive && state.liveOffsetMs != C.TIME_UNSET) {
+            append("Latency ${"%.1f".format(state.liveOffsetMs / 1000f)}s")
+            if (lowLatency) append(" (LL)")
+        }
+        if (bytesTransferred > 0) {
+            val mb = bytesTransferred / (1024f * 1024f)
+            if (isNotEmpty()) append(" · ")
+            append(if (mb >= 1024f) "${"%.2f".format(mb / 1024f)} GB" else "${"%.1f".format(mb)} MB")
+        }
+    }
+    Surface(
+        color = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+            Text(line1, color = Color.White, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
+            Text(line2, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
+            if (line3.isNotEmpty()) {
+                Text(line3, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
+            }
+        }
+    }
+}
+
+private fun formatBitrate(bps: Int): String =
+    if (bps >= 1_000_000) "${"%.1f".format(bps / 1_000_000f)} Mbps" else "${(bps / 1_000).coerceAtLeast(1)} kbps"
+
+@OptIn(UnstableApi::class)
+private fun friendlyCodecName(mime: String?, codecs: String?): String? = when (mime) {
+    MimeTypes.VIDEO_H264 -> "H.264"
+    MimeTypes.VIDEO_H265 -> "HEVC"
+    MimeTypes.VIDEO_VP9 -> "VP9"
+    MimeTypes.VIDEO_AV1 -> "AV1"
+    else -> codecs?.substringBefore('.')?.uppercase()
+}
+
 @Composable
 private fun Controls(
     state: PlayerUiState,
     holder: PlayerHolder,
+    config: PlayerControlsConfig,
     title: String?,
     platformLabel: String?,
+    qualityLabel: String,
+    audioOnly: Boolean,
+    lowLatency: Boolean,
+    captionsAvailable: Boolean,
+    captionsActive: Boolean,
+    sleepRemainingMin: Int?,
     isFullscreen: Boolean,
     chatVisible: Boolean?,
     onToggleChat: (() -> Unit)?,
     onMenu: (() -> Unit)?,
     onToggleFullscreen: (() -> Unit)?,
-    onLock: (() -> Unit)? = null,
+    onLock: () -> Unit,
     onEnterPip: () -> Unit,
-    onSettings: () -> Unit,
-    onZoom: () -> Unit,
-    zoomed: Boolean,
+    onOpenSettingsPage: (String) -> Unit,
+    onCycleResize: () -> Unit,
+    onToggleAudioOnly: () -> Unit,
+    onToggleStats: () -> Unit,
+    onToggleLowLatency: () -> Unit,
+    onCycleBoost: () -> Unit,
+    onSeekingChanged: (Boolean) -> Unit,
     onInteract: () -> Unit,
     onReload: () -> Unit,
 ) {
     val player = holder.player
+    val buttons = config.buttons
+    val accent = MaterialTheme.colorScheme.primary
     Box(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.55f),
-                0.3f to Color.Transparent,
-                0.65f to Color.Transparent,
-                1f to Color.Black.copy(alpha = 0.65f),
+                0f to Color.Black.copy(alpha = 0.62f),
+                0.32f to Color.Transparent,
+                0.64f to Color.Transparent,
+                1f to Color.Black.copy(alpha = 0.72f),
             ),
         ),
     ) {
@@ -528,39 +946,111 @@ private fun Controls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onMenu != null) {
-                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, "Menu", tint = Color.White) }
+                HudIconButton(Icons.Filled.Menu, "Menu", onClick = onMenu)
             }
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                if (!title.isNullOrBlank()) {
-                    Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (!title.isNullOrBlank() || !platformLabel.isNullOrBlank()) {
+                Column(Modifier.weight(1f).padding(start = 8.dp, end = 4.dp)) {
+                    if (!title.isNullOrBlank()) {
+                        Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (!platformLabel.isNullOrBlank()) {
+                        Text(platformLabel, color = Color.White.copy(alpha = 0.72f), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
-                if (!platformLabel.isNullOrBlank()) {
-                    Text(platformLabel, color = Color.White.copy(alpha = 0.7f), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+            } else {
+                if (PlayerButton.Quality in buttons) {
+                    HudPill(
+                        label = qualityLabel,
+                        active = audioOnly,
+                        contentDesc = "Quality: $qualityLabel",
+                        modifier = Modifier.padding(start = 6.dp),
+                    ) { onOpenSettingsPage("quality") }
                 }
+                Spacer(Modifier.weight(1f))
             }
-            IconButton(onClick = onEnterPip) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
-            if (onToggleChat != null) {
-                IconButton(onClick = { onToggleChat(); onInteract() }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Chat,
-                        if (chatVisible == true) "Hide chat" else "Show chat",
-                        tint = if (chatVisible == true) MaterialTheme.colorScheme.primary else Color.White,
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (PlayerButton.Quality in buttons && (!title.isNullOrBlank() || !platformLabel.isNullOrBlank())) {
+                    HudPill(
+                        label = qualityLabel,
+                        active = audioOnly,
+                        contentDesc = "Quality: $qualityLabel",
+                        modifier = Modifier.padding(end = 2.dp),
+                    ) { onOpenSettingsPage("quality") }
+                }
+                if (PlayerButton.Reload in buttons) {
+                    HudIconButton(Icons.Filled.Refresh, "Reload stream", onClick = onReload)
+                }
+                if (PlayerButton.LowLatency in buttons && state.isLive) {
+                    HudIconButton(
+                        icon = Icons.Filled.Bolt,
+                        description = if (lowLatency) "Low latency on" else "Low latency off",
+                        tint = if (lowLatency) accent else Color.White,
+                        onClick = onToggleLowLatency,
                     )
                 }
+                if (PlayerButton.AudioOnly in buttons) {
+                    HudIconButton(
+                        icon = Icons.Filled.Headphones,
+                        description = if (audioOnly) "Disable audio only" else "Audio only",
+                        tint = if (audioOnly) accent else Color.White,
+                        onClick = onToggleAudioOnly,
+                    )
+                }
+                if (PlayerButton.Stats in buttons) {
+                    HudIconButton(
+                        icon = Icons.Filled.QueryStats,
+                        description = if (config.showStatsOverlay) "Hide stats overlay" else "Show stats overlay",
+                        tint = if (config.showStatsOverlay) accent else Color.White,
+                        onClick = onToggleStats,
+                    )
+                }
+                if (PlayerButton.SleepTimer in buttons) {
+                    if (sleepRemainingMin != null) {
+                        HudPill(
+                            label = "${sleepRemainingMin}m",
+                            active = true,
+                            contentDesc = "Sleep timer: $sleepRemainingMin minutes remaining",
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        ) { onOpenSettingsPage("sleep") }
+                    } else {
+                        HudIconButton(Icons.Filled.Bedtime, "Sleep timer") { onOpenSettingsPage("sleep") }
+                    }
+                }
+                if (PlayerButton.Pip in buttons) {
+                    HudIconButton(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onEnterPip)
+                }
+                if (onToggleChat != null) {
+                    HudIconButton(
+                        icon = Icons.AutoMirrored.Filled.Chat,
+                        description = if (chatVisible == true) "Hide chat" else "Show chat",
+                        tint = if (chatVisible == true) accent else Color.White,
+                        onClick = { onToggleChat(); onInteract() },
+                    )
+                }
+                HudIconButton(Icons.Filled.Settings, "Player settings") { onOpenSettingsPage("main") }
             }
-            IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Player settings", tint = Color.White) }
         }
 
         // Center transport
-        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+        val stepSec = config.seekStepSeconds
+        Row(
+            Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
             if (state.canSeek) {
-                IconButton(onClick = { player.seekBack(); onInteract() }) {
-                    Icon(Icons.Filled.Replay10, "Back 10 seconds", tint = Color.White, modifier = Modifier.size(34.dp))
+                SeekStepButton(forward = false, seconds = stepSec, enabled = true) {
+                    holder.seekBy(-stepSec * 1_000L)
+                    onInteract()
                 }
             }
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.35f),
+                color = Color.Black.copy(alpha = 0.42f),
                 modifier = Modifier.size(64.dp).clip(CircleShape).clickable(role = Role.Button) {
                     onInteract()
                     when {
@@ -583,21 +1073,28 @@ private fun Controls(
                 }
             }
             if (state.canSeek) {
-                // There's nothing ahead of the live edge to skip to
                 val ahead = !state.isLive || !state.atLiveEdge
-                IconButton(onClick = { player.seekForward(); onInteract() }, enabled = ahead) {
-                    Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = Color.White.copy(alpha = if (ahead) 1f else 0.38f), modifier = Modifier.size(34.dp))
+                SeekStepButton(forward = true, seconds = stepSec, enabled = ahead) {
+                    holder.seekBy(stepSec * 1_000L)
+                    onInteract()
                 }
             }
         }
 
         // Bottom bar
-        Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(horizontal = 8.dp)) {
+        Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 2.dp)) {
             if (state.canSeek && !state.isLive) {
-                SeekBar(state = state, onSeek = { player.seekTo(it); onInteract() })
+                SeekBar(
+                    state = state,
+                    onSeek = { player.seekTo(it); onInteract() },
+                    onDraggingChanged = { dragging -> onSeekingChanged(dragging); if (dragging) onInteract() },
+                )
             } else if (state.isLive && state.canSeek && state.durationMs > 60_000) {
-                // DVR window on live streams
-                SeekBar(state = state, onSeek = { player.seekTo(it); onInteract() })
+                SeekBar(
+                    state = state,
+                    onSeek = { player.seekTo(it); onInteract() },
+                    onDraggingChanged = { dragging -> onSeekingChanged(dragging); if (dragging) onInteract() },
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.isLive) {
@@ -607,34 +1104,63 @@ private fun Controls(
                         "${formatDuration(state.positionMs)} / ${formatDuration(state.durationMs)}",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier.padding(start = 6.dp),
                     )
                 }
-                if (state.speed != 1f) {
-                    Text("  ${state.speed}×", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                val showSpeedChip = (PlayerButton.Speed in buttons && (!state.isLive || state.canSeek)) || state.speed != 1f
+                if (showSpeedChip) {
+                    val speedText = if (state.speed % 1f == 0f) "${state.speed.toInt()}×" else "${state.speed}×"
+                    HudPill(
+                        label = speedText,
+                        active = state.speed != 1f,
+                        contentDesc = "Playback speed: $speedText",
+                        modifier = Modifier.padding(start = 6.dp),
+                    ) { onOpenSettingsPage("speed") }
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { player.volume = if (player.volume > 0f) 0f else 1f; onInteract() }) {
-                    Icon(
-                        if (state.volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        if (state.volume == 0f) "Unmute" else "Mute",
-                        tint = Color.White,
-                    )
-                }
-                IconButton(onClick = onZoom) {
-                    Icon(Icons.Filled.AspectRatio, if (zoomed) "Fit" else "Zoom", tint = if (zoomed) MaterialTheme.colorScheme.primary else Color.White)
-                }
-                if (onLock != null) {
-                    IconButton(onClick = onLock) {
-                        Icon(Icons.Filled.Lock, "Lock controls", tint = Color.White)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (PlayerButton.Captions in buttons && captionsAvailable) {
+                        HudIconButton(
+                            icon = Icons.Filled.ClosedCaption,
+                            description = if (captionsActive) "Captions on" else "Captions off",
+                            tint = if (captionsActive) accent else Color.White,
+                        ) { onOpenSettingsPage("captions") }
                     }
-                }
-                if (onToggleFullscreen != null) {
-                    IconButton(onClick = onToggleFullscreen) {
-                        Icon(
-                            if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                            if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                            tint = Color.White,
+                    if (PlayerButton.VolumeBoost in buttons) {
+                        HudIconButton(
+                            icon = Icons.Filled.GraphicEq,
+                            description = "Volume boost: ${PlayerControlsConfig.formatBoost(config.audioBoostDb)}",
+                            tint = if (config.audioBoostDb > 0) accent else Color.White,
+                            onClick = onCycleBoost,
+                        )
+                    }
+                    if (PlayerButton.Mute in buttons) {
+                        HudIconButton(
+                            icon = if (state.volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            description = if (state.volume == 0f) "Unmute" else "Mute",
+                            tint = if (state.volume == 0f) accent else Color.White,
+                            onClick = { player.volume = if (player.volume > 0f) 0f else 1f; onInteract() },
+                        )
+                    }
+                    if (PlayerButton.Resize in buttons) {
+                        HudIconButton(
+                            icon = Icons.Filled.AspectRatio,
+                            description = "Resize mode: ${config.resizeMode.label}",
+                            tint = if (config.resizeMode != VideoResizeMode.Fit) accent else Color.White,
+                            onClick = onCycleResize,
+                        )
+                    }
+                    if (PlayerButton.Lock in buttons) {
+                        HudIconButton(Icons.Filled.Lock, "Lock controls", onClick = onLock)
+                    }
+                    if (onToggleFullscreen != null) {
+                        HudIconButton(
+                            icon = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            description = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            onClick = onToggleFullscreen,
                         )
                     }
                 }
@@ -644,79 +1170,237 @@ private fun Controls(
 }
 
 @Composable
-private fun LiveChip(atEdge: Boolean, offsetMs: Long, onClick: () -> Unit) {
-    Row(
-        Modifier
-            // The chip stays compact; the space around it still counts as its touch target
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(role = Role.Button, onClickLabel = "Go to live", onClick = onClick)
-            .background(if (atEdge) LiveRed else Color.White.copy(alpha = 0.18f))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(7.dp).background(if (atEdge) Color.White else LiveRed, CircleShape))
-        Spacer(Modifier.width(5.dp))
-        val label = if (atEdge || offsetMs == C.TIME_UNSET) "LIVE" else "GO LIVE  −${formatDuration(offsetMs)}"
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+private fun HudIconButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(21.dp))
     }
 }
 
 @Composable
-private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
-    val duration = state.durationMs.coerceAtLeast(1)
-    val progress = if (dragging) dragValue else (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    Box {
-        Slider(
-            value = progress,
-            onValueChange = { dragging = true; dragValue = it },
-            onValueChangeFinished = {
-                onSeek((dragValue * duration).toLong())
-                dragging = false
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-            ),
-            modifier = Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Seek" },
-        )
-        if (dragging) {
-            // Floats above the thumb without taking space, so the bar stays under the finger
-            Text(
-                formatDuration((dragValue * duration).toLong()),
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = (-30).dp)
-                    .wrapContentWidth(BiasAlignment.Horizontal(dragValue * 2 - 1))
-                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+private fun HudPill(
+    label: String,
+    active: Boolean,
+    contentDesc: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val bg = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f)
+    val borderColor = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.24f)
+    Box(
+        modifier
+            .minimumInteractiveComponentSize()
+            .clickable(role = Role.Button, onClickLabel = contentDesc, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(bg)
+                .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SeekStepButton(
+    forward: Boolean,
+    seconds: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint = Color.White.copy(alpha = if (enabled) 1f else 0.38f)
+    val standardIcon = when {
+        !forward && seconds == 5 -> Icons.Filled.Replay5
+        !forward && seconds == 10 -> Icons.Filled.Replay10
+        !forward && seconds == 30 -> Icons.Filled.Replay30
+        forward && seconds == 5 -> Icons.Filled.Forward5
+        forward && seconds == 10 -> Icons.Filled.Forward10
+        forward && seconds == 30 -> Icons.Filled.Forward30
+        else -> null
+    }
+    val label = if (forward) "Forward $seconds seconds" else "Back $seconds seconds"
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        if (standardIcon != null) {
+            Icon(standardIcon, label, tint = tint, modifier = Modifier.size(34.dp))
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    if (forward) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+                    label,
+                    tint = tint,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    "${if (forward) "+" else "−"}${seconds}s",
+                    color = tint,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveChip(atEdge: Boolean, offsetMs: Long, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(role = Role.Button, onClickLabel = "Go to live", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (atEdge) LiveRed else Color.White.copy(alpha = 0.18f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(7.dp).background(if (atEdge) Color.White else LiveRed, CircleShape))
+            Spacer(Modifier.width(5.dp))
+            val label = if (atEdge || offsetMs == C.TIME_UNSET) "LIVE" else "GO LIVE  −${formatDuration(offsetMs)}"
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDismiss: () -> Unit) {
+private fun SeekBar(
+    state: PlayerUiState,
+    onSeek: (Long) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    var dragStartMs by remember { mutableIntStateOf(0) }
+    val duration = state.durationMs.coerceAtLeast(1)
+    val progress = if (dragging) dragValue else (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val buffered = state.bufferedFraction
+    val activeColor = MaterialTheme.colorScheme.primary
+    Box(contentAlignment = Alignment.CenterStart) {
+        Slider(
+            value = progress,
+            onValueChange = {
+                if (!dragging) {
+                    dragging = true
+                    dragStartMs = state.positionMs.toInt()
+                    onDraggingChanged(true)
+                }
+                dragValue = it
+            },
+            onValueChangeFinished = {
+                onSeek((dragValue * duration).toLong())
+                dragging = false
+                onDraggingChanged(false)
+            },
+            thumb = {
+                Box(
+                    Modifier
+                        .size(if (dragging) 16.dp else 13.dp)
+                        .background(activeColor, CircleShape)
+                        .border(1.5.dp, Color.White, CircleShape),
+                )
+            },
+            track = { sliderState ->
+                val activeFrac = sliderState.value.coerceIn(0f, 1f)
+                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                    val y = size.height / 2f
+                    val trackH = if (dragging) 5.dp.toPx() else 3.5.dp.toPx()
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.24f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = trackH,
+                        cap = StrokeCap.Round,
+                    )
+                    if (buffered > 0f) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.48f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width * buffered, y),
+                            strokeWidth = trackH,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    if (activeFrac > 0f) {
+                        drawLine(
+                            color = activeColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width * activeFrac, y),
+                            strokeWidth = trackH,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = "Seek" },
+        )
+        if (dragging) {
+            val targetMs = (dragValue * duration).toLong()
+            val deltaMs = targetMs - dragStartMs.toLong()
+            val label = if (state.isLive) {
+                val behind = (duration - targetMs).coerceAtLeast(0L)
+                if (behind < 3_000L) "LIVE" else "−${formatDuration(behind)}"
+            } else {
+                val sign = if (deltaMs >= 0) "+" else "−"
+                "${formatDuration(targetMs)}  ($sign${formatDuration(abs(deltaMs))})"
+            }
+            Text(
+                label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-30).dp)
+                    .wrapContentWidth(BiasAlignment.Horizontal(dragValue * 2 - 1))
+                    .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerSettingsSheet(
+    holder: PlayerHolder,
+    state: PlayerUiState,
+    config: PlayerControlsConfig,
+    customPresets: List<CustomPlayerPreset>,
+    lowLatency: Boolean,
+    initialPage: String,
+    onUpdateControls: ((PlayerControlsConfig) -> PlayerControlsConfig) -> Unit,
+    onApplyPreset: (PlayerPreset) -> Unit,
+    onApplyCustomPreset: (CustomPlayerPreset) -> Unit,
+    onSaveCustomPreset: (String) -> Unit,
+    onToggleLowLatency: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val captions by holder.languages.captions.collectAsState()
     val audioTracks by holder.languages.audio.collectAsState()
     val qualities by holder.qualities.collectAsState()
     val selected by holder.selectedQuality.collectAsState()
     val audioOnly by holder.audioOnly.collectAsState()
-    val audioBoost by holder.audioBoost.collectAsState()
     val bytesTransferred by holder.bytesTransferred.collectAsState()
+    val droppedFrames by holder.droppedFrames.collectAsState()
     val active by holder.activeQuality.collectAsState()
     val sleepAt by holder.sleepTimerEndsAt.collectAsState()
     val sleepMinutes by holder.sleepTimerMinutes.collectAsState()
-    // The video size changes whenever the rendition does
     val playing = remember(state.videoSize) { holder.playingQualityLabel() }
-    var page by remember { mutableStateOf("main") }
-    // On a list of choices, Back goes up to the settings rather than closing them
+    var page by remember(initialPage) { mutableStateOf(initialPage) }
+    var savingPreset by remember { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss, properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == "main")) {
         BackHandler(enabled = page != "main") { page = "main" }
         if (page != "main") {
@@ -728,6 +1412,9 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                         "captions" -> "Captions"
                         "audio tracks" -> "Audio track"
                         "speed" -> "Playback speed"
+                        "resize" -> "Resize mode"
+                        "boost" -> "Volume boost"
+                        "controls" -> "Player controls"
                         else -> "Sleep timer"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -738,7 +1425,6 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
         when (page) {
             "quality" -> LazyColumn {
                 val auto = selected == null && active == Quality.AUTO
-                // A Source or resolution default plays one rendition; tick that one
                 val fixedDefault = selected == null && active != Quality.AUTO && active != Quality.AUDIO
                 item {
                     SheetOption("Auto" + if (auto && playing != null) "  ·  $playing" else "", selected = auto) {
@@ -762,8 +1448,27 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                 }
             }
             "speed" -> LazyColumn {
-                items(listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)) { s ->
-                    SheetOption(if (s == 1f) "Normal" else "${s}×", selected = state.speed == s) { holder.player.setPlaybackSpeed(s); onDismiss() }
+                items(SpeedChoices) { s ->
+                    SheetOption(if (s == 1f) "Normal (1×)" else "${s}×", selected = state.speed == s) {
+                        holder.player.setPlaybackSpeed(s)
+                        onDismiss()
+                    }
+                }
+            }
+            "resize" -> LazyColumn {
+                items(VideoResizeMode.entries) { mode ->
+                    SheetOption(mode.label, selected = config.resizeMode == mode) {
+                        onUpdateControls { it.copy(resizeMode = mode) }
+                        onDismiss()
+                    }
+                }
+            }
+            "boost" -> LazyColumn {
+                items(PlayerControlsConfig.audioBoostChoices) { db ->
+                    SheetOption(PlayerControlsConfig.formatBoost(db), selected = config.audioBoostDb == db) {
+                        onUpdateControls { it.copy(audioBoostDb = db) }
+                        onDismiss()
+                    }
                 }
             }
             "sleep" -> LazyColumn {
@@ -773,7 +1478,120 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                     }
                 }
             }
+            "controls" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp).padding(bottom = 24.dp)) {
+                Text("Overlay buttons", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PlayerButton.entries.forEach { btn ->
+                        val enabled = btn in config.buttons
+                        SheetChip(label = btn.shortLabel, selected = enabled) {
+                            onUpdateControls {
+                                val next = if (btn in it.buttons) it.buttons - btn else it.buttons + btn
+                                it.copy(buttons = next)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Seek step", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlayerControlsConfig.seekStepChoices.forEach { sec ->
+                        SheetChip(label = "${sec}s", selected = config.seekStepSeconds == sec) {
+                            onUpdateControls { it.copy(seekStepSeconds = sec) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Hide controls after", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlayerControlsConfig.controlsTimeoutChoices.forEach { ms ->
+                        SheetChip(label = PlayerControlsConfig.formatTimeout(ms), selected = config.controlsTimeoutMs == ms) {
+                            onUpdateControls { it.copy(controlsTimeoutMs = ms) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Brightness & volume swipes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GestureScope.entries.forEach { scope ->
+                        SheetChip(label = scope.label, selected = config.swipeBrightnessVolume == scope) {
+                            onUpdateControls { it.copy(swipeBrightnessVolume = scope) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Hold to speed up", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlayerControlsConfig.holdSpeedChoices.forEach { spd ->
+                        SheetChip(label = PlayerControlsConfig.formatHoldSpeed(spd), selected = config.holdSpeed == spd) {
+                            onUpdateControls { it.copy(holdSpeed = spd) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                ListItem(
+                    headlineContent = { Text("Horizontal swipe to seek") },
+                    trailingContent = { Switch(checked = config.swipeSeek, onCheckedChange = { v -> onUpdateControls { it.copy(swipeSeek = v) } }) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+                ListItem(
+                    headlineContent = { Text("Double-tap to seek") },
+                    trailingContent = { Switch(checked = config.doubleTapSeek, onCheckedChange = { v -> onUpdateControls { it.copy(doubleTapSeek = v) } }) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+                ListItem(
+                    headlineContent = { Text("Pinch to zoom / fit") },
+                    trailingContent = { Switch(checked = config.pinchResize, onCheckedChange = { v -> onUpdateControls { it.copy(pinchResize = v) } }) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+                Spacer(Modifier.height(6.dp))
+                FilledTonalButton(onClick = { savingPreset = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save current as preset")
+                }
+            }
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                // Quick preset strip at top of player sheet
+                val matchedBuiltIn = PlayerPreset.matching(config)
+                val matchedCustom = if (matchedBuiltIn == null) {
+                    customPresets.firstOrNull { config.matchesPreset(it.config) }
+                } else {
+                    null
+                }
+                val presetCaption = matchedBuiltIn?.label ?: matchedCustom?.name ?: "Custom"
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Controls preset",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(presetCaption, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PlayerPreset.entries.forEach { preset ->
+                        SheetChip(label = preset.label, selected = matchedBuiltIn == preset) {
+                            onApplyPreset(preset)
+                        }
+                    }
+                    customPresets.forEach { custom ->
+                        SheetChip(label = custom.name, selected = matchedCustom?.id == custom.id) {
+                            onApplyCustomPreset(custom)
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
                 if (captions.isNotEmpty()) {
                     SheetRow(Icons.Filled.ClosedCaption, "Captions", captions.firstOrNull { it.selected }?.label ?: "Off") { page = "captions" }
                 }
@@ -789,6 +1607,8 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                 if (!state.isLive || state.canSeek || state.speed != 1f) {
                     SheetRow(Icons.Filled.Speed, "Playback speed", if (state.speed == 1f) "Normal" else "${state.speed}×") { page = "speed" }
                 }
+                SheetRow(Icons.Filled.AspectRatio, "Resize mode", config.resizeMode.label) { page = "resize" }
+                SheetRow(Icons.Filled.GraphicEq, "Volume boost", PlayerControlsConfig.formatBoost(config.audioBoostDb)) { page = "boost" }
                 ListItem(
                     leadingContent = { Icon(Icons.Filled.Headphones, null) },
                     headlineContent = { Text("Audio only") },
@@ -796,11 +1616,25 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                     trailingContent = { Switch(checked = audioOnly, onCheckedChange = { holder.setAudioOnly(it) }) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
+                if (state.isLive) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Filled.Bolt, null) },
+                        headlineContent = { Text("Low latency") },
+                        supportingContent = { Text("Stay closer to the live edge") },
+                        trailingContent = { Switch(checked = lowLatency, onCheckedChange = onToggleLowLatency) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
                 ListItem(
-                    leadingContent = { Icon(Icons.Filled.GraphicEq, null) },
-                    headlineContent = { Text("Volume boost") },
-                    supportingContent = { Text("Boosts quiet streams and embeds (+6 dB)") },
-                    trailingContent = { Switch(checked = audioBoost, onCheckedChange = { holder.setAudioBoost(it) }) },
+                    leadingContent = { Icon(Icons.Filled.QueryStats, null) },
+                    headlineContent = { Text("Stats overlay") },
+                    supportingContent = { Text("Show live resolution, bitrate, buffer, latency and dropped frames") },
+                    trailingContent = {
+                        Switch(
+                            checked = config.showStatsOverlay,
+                            onCheckedChange = { v -> onUpdateControls { it.copy(showStatsOverlay = v) } },
+                        )
+                    },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
                 SheetRow(
@@ -808,6 +1642,9 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                     "Sleep timer",
                     sleepAt?.let { "Stops in ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1} min" } ?: "Off",
                 ) { page = "sleep" }
+                SheetRow(Icons.Filled.Tune, "Customize controls & buttons", "${config.buttons.size} buttons · ${config.seekStepSeconds}s seek") {
+                    page = "controls"
+                }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 val v = state.videoSize
                 Text(
@@ -817,9 +1654,10 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
                         if (fmt != null) {
                             if (fmt.frameRate > 0) append(" @ ${fmt.frameRate.toInt()}fps")
                             fmt.codecs?.let { append("  ·  $it") }
-                            if (fmt.bitrate > 0) append("  ·  ${"%.1f".format(fmt.bitrate / 1_000_000f)} Mbps")
+                            if (fmt.bitrate > 0) append("  ·  ${formatBitrate(fmt.bitrate)}")
                         }
                         if (state.isLive && state.liveOffsetMs != C.TIME_UNSET) append("  ·  ${"%.1f".format(state.liveOffsetMs / 1000f)}s behind live")
+                        if (droppedFrames > 0) append("  ·  $droppedFrames dropped")
                         if (bytesTransferred > 0) {
                             val mb = bytesTransferred / (1024f * 1024f)
                             if (isNotEmpty()) append("  ·  ")
@@ -835,6 +1673,62 @@ private fun PlayerSettingsSheet(holder: PlayerHolder, state: PlayerUiState, onDi
         }
         if (page != "main") Spacer(Modifier.height(16.dp))
     }
+
+    if (savingPreset) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { savingPreset = false },
+            title = { Text("Save controls preset") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Preset name") },
+                    placeholder = { Text("e.g. Commute, Fold tabletop") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onSaveCustomPreset(name)
+                        savingPreset = false
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { savingPreset = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun SheetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = scheme.primaryContainer,
+            selectedLabelColor = scheme.onPrimaryContainer,
+            selectedLeadingIconColor = scheme.onPrimaryContainer,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = scheme.outlineVariant,
+            selectedBorderColor = scheme.primary,
+            selectedBorderWidth = 1.dp,
+        ),
+        label = { Text(label) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+        } else {
+            null
+        },
+    )
 }
 
 @OptIn(UnstableApi::class)
@@ -880,7 +1774,6 @@ private fun adjustBrightness(context: Context, delta: Float): Float {
     val activity = context as? Activity ?: return 0f
     val window = activity.window
     val attrs = window.attributes
-    // The first swipe starts from what the screen is showing now, not from a made-up middle
     val current = if (attrs.screenBrightness < 0f) systemBrightness(context) else attrs.screenBrightness
     val next = (current + delta).coerceIn(0.01f, 1f)
     attrs.screenBrightness = next

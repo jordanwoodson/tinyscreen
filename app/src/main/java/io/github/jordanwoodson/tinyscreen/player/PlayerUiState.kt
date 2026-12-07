@@ -48,6 +48,11 @@ class PlayerUiState(val player: Player) {
     val isEnded get() = playbackState == Player.STATE_ENDED
     val atLiveEdge get() = isLive && (liveOffsetMs == C.TIME_UNSET || liveOffsetMs < liveEdgeThresholdMs(liveTargetMs))
     val canSeek get() = isSeekable && durationMs != C.TIME_UNSET && durationMs > 0
+    val bufferedAheadMs get() = if (bufferedMs > positionMs) bufferedMs - positionMs else 0L
+    val bufferedFraction: Float
+        get() = if (durationMs > 0 && durationMs != C.TIME_UNSET) {
+            (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        } else 0f
 
     fun refreshProgress() {
         positionMs = player.currentPosition.coerceAtLeast(0)

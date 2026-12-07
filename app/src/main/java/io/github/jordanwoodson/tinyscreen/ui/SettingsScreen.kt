@@ -30,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Notifications
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -100,9 +103,15 @@ import io.github.jordanwoodson.tinyscreen.BuildConfig
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatChoices
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.CustomPlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.GestureScope
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
+import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
+import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
+import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
+import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import io.github.jordanwoodson.tinyscreen.ui.theme.themeSwatchFor
 import java.util.Calendar
@@ -126,6 +135,7 @@ fun SettingsScreen(
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var editingScheduleTime by remember { mutableStateOf<String?>(null) }
+    var savingPlayerPreset by remember { mutableStateOf(false) }
     var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -159,7 +169,7 @@ fun SettingsScreen(
                 notificationHelp = NotificationHelp.Blocked
         }
     }
-    val enableNotification: ((AppSettings) -> AppSettings) -> Unit = { change ->
+    val enableNotification: (String, (AppSettings) -> AppSettings) -> Unit = { reason, change ->
         when {
             ContextCompat.checkSelfPermission(context, notifications) == PackageManager.PERMISSION_GRANTED -> {
                 onChange(change)
@@ -167,7 +177,7 @@ fun SettingsScreen(
             }
             activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, notifications) -> {
                 pendingNotify = change
-                notificationHelp = NotificationHelp.Rationale
+                notificationHelp = NotificationHelp.Rationale(reason)
             }
             else -> {
                 pendingNotify = change
@@ -189,6 +199,7 @@ fun SettingsScreen(
                 leadingContent = { Icon(Icons.Filled.Person, null) },
                 headlineContent = { Text(nick ?: "Not signed in") },
                 supportingContent = { Text(if (nick != null) "Signed in to destiny.gg chat" else "Sign in to chat, whisper, and vote in polls") },
+                colors = transparentListItemColors(),
             )
         }
         if (nick != null) {
@@ -197,6 +208,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Filled.SwitchAccount, null) },
                     headlineContent = { Text("Switch account") },
                     supportingContent = { Text("Sign out of $nick and log in with a different destiny.gg account") },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button, onClick = onSwitchAccount),
                 )
             }
@@ -205,6 +217,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
                     headlineContent = { Text("Log out") },
                     supportingContent = { Text("Sign out of $nick and return to guest mode") },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button, onClick = onLogout),
                 )
             }
@@ -214,6 +227,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.AutoMirrored.Filled.Login, null) },
                     headlineContent = { Text("Log in to destiny.gg") },
                     supportingContent = { Text("Sign in to write in chat, whisper, and vote in polls") },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button, onClick = onLogin),
                 )
             }
@@ -223,6 +237,7 @@ fun SettingsScreen(
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
                 headlineContent = { Text("Sign out of platform chats") },
                 supportingContent = { Text("Clear Kick, YouTube, Twitch, Rumble and Facebook chat logins without signing out of destiny.gg") },
+                colors = transparentListItemColors(),
                 modifier = Modifier.clickable(role = Role.Button) { confirmClearPlatforms = true },
             )
         }
@@ -232,6 +247,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Filled.Upload, null) },
                     headlineContent = { Text("Export settings") },
                     supportingContent = { Text("Save preferences, highlights, ignores, tags and favorite emotes to a JSON file") },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button) { exportLauncher.launch("tinyscreen-settings.json") },
                 )
             }
@@ -242,11 +258,127 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Filled.Download, null) },
                     headlineContent = { Text("Import settings") },
                     supportingContent = { Text("Restore preferences from a previously exported JSON file") },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button) { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                 )
             }
         }
 
+        val controls = settings.playerControls
+        fun updateControls(block: (PlayerControlsConfig) -> PlayerControlsConfig) =
+            onChange { it.copy(playerControls = block(it.playerControls).sanitized()) }
+
+        entry(SettingsPage.Playback, "Player controls preset Xtra Pro Live stream VOD Minimal Bedtime save custom") {
+            PlayerPresetRow(
+                config = controls,
+                customPresets = settings.customPlayerPresets,
+                onApplyBuiltIn = { preset -> onChange { it.applyPlayerPreset(preset) } },
+                onApplyCustom = { custom -> onChange { it.applyCustomPlayerPreset(custom) } },
+                onDeleteCustom = { id -> onChange { it.withoutCustomPlayerPreset(id) } },
+                onSaveCurrent = { savingPlayerPreset = true },
+            )
+        }
+        entry(SettingsPage.Playback, "Overlay buttons player HUD quality reload audio speed stats sleep latency captions boost mute resize lock pip") {
+            PlayerButtonsRow(selected = controls.buttons) { btn ->
+                updateControls {
+                    val next = if (btn in it.buttons) it.buttons - btn else it.buttons + btn
+                    it.copy(buttons = next)
+                }
+            }
+        }
+        entry(SettingsPage.Playback, "Seek step skip forward back seconds jump") {
+            ChoiceRow(
+                "Seek step",
+                "Seconds jumped by the transport buttons and double-tap seeking",
+                PlayerControlsConfig.seekStepChoices.map { "${it}s" },
+                "${controls.seekStepSeconds}s",
+            ) { label ->
+                label.removeSuffix("s").toIntOrNull()?.let { sec -> updateControls { it.copy(seekStepSeconds = sec) } }
+            }
+        }
+        entry(SettingsPage.Playback, "Hide controls timeout auto-hide overlay") {
+            ChoiceRow(
+                "Hide controls after",
+                "How long player controls stay visible while playing",
+                PlayerControlsConfig.controlsTimeoutChoices.map(PlayerControlsConfig::formatTimeout),
+                PlayerControlsConfig.formatTimeout(controls.controlsTimeoutMs),
+            ) { label ->
+                val ms = PlayerControlsConfig.controlsTimeoutChoices.firstOrNull { PlayerControlsConfig.formatTimeout(it) == label }
+                if (ms != null) updateControls { it.copy(controlsTimeoutMs = ms) }
+            }
+        }
+        entry(SettingsPage.Playback, "Default resize mode aspect ratio fit fill crop stretch width") {
+            ChoiceRow(
+                "Default resize mode",
+                "How video fills the player before you cycle resize or pinch",
+                VideoResizeMode.entries.map { it.label },
+                controls.resizeMode.label,
+            ) { label ->
+                VideoResizeMode.entries.firstOrNull { it.label == label }?.let { mode ->
+                    updateControls { it.copy(resizeMode = mode) }
+                }
+            }
+        }
+        entry(SettingsPage.Playback, "Brightness volume swipe gestures vertical edge fullscreen always") {
+            ChoiceRow(
+                "Brightness & volume swipes",
+                "Vertical drag on the left edge dims the screen; the right edge adjusts volume",
+                GestureScope.entries.map { it.label },
+                controls.swipeBrightnessVolume.label,
+            ) { label ->
+                GestureScope.entries.firstOrNull { it.label == label }?.let { scope ->
+                    updateControls { it.copy(swipeBrightnessVolume = scope) }
+                }
+            }
+        }
+        entry(SettingsPage.Playback, "Hold speed fast forward long press 2x") {
+            ChoiceRow(
+                "Hold to speed up",
+                "Speed applied while pressing and holding on a seekable video",
+                PlayerControlsConfig.holdSpeedChoices.map(PlayerControlsConfig::formatHoldSpeed),
+                PlayerControlsConfig.formatHoldSpeed(controls.holdSpeed),
+            ) { label ->
+                val speed = PlayerControlsConfig.holdSpeedChoices.firstOrNull { PlayerControlsConfig.formatHoldSpeed(it) == label }
+                if (speed != null) updateControls { it.copy(holdSpeed = speed) }
+            }
+        }
+        entry(SettingsPage.Playback, "Volume boost audio gain loudness dB quiet streams") {
+            ChoiceRow(
+                "Volume boost",
+                "Extra loudness gain for quiet streams and embeds",
+                PlayerControlsConfig.audioBoostChoices.map(PlayerControlsConfig::formatBoost),
+                PlayerControlsConfig.formatBoost(controls.audioBoostDb),
+            ) { label ->
+                val db = PlayerControlsConfig.audioBoostChoices.firstOrNull { PlayerControlsConfig.formatBoost(it) == label }
+                if (db != null) updateControls { it.copy(audioBoostDb = db) }
+            }
+        }
+        toggle(
+            SettingsPage.Playback,
+            "Horizontal swipe to seek",
+            "Drag sideways across the video to scrub VODs and live DVR windows",
+            controls.swipeSeek,
+        ) { v -> updateControls { it.copy(swipeSeek = v) } }
+        toggle(
+            SettingsPage.Playback,
+            "Double-tap to seek",
+            "Double-tap the left or right third of the video to jump back or forward",
+            controls.doubleTapSeek,
+        ) { v -> updateControls { it.copy(doubleTapSeek = v) } }
+        toggle(
+            SettingsPage.Playback,
+            "Pinch to zoom / fit",
+            "Pinch out to fill the screen, pinch in to return to fit",
+            controls.pinchResize,
+        ) { v -> updateControls { it.copy(pinchResize = v) } }
+        toggle(
+            SettingsPage.Playback,
+            "Stats overlay",
+            "Show live resolution, bitrate, buffer, latency and dropped frames on the video",
+            controls.showStatsOverlay,
+        ) { v -> updateControls { it.copy(showStatsOverlay = v) } }
+
+        entry(SettingsPage.Playback, "") { Header("Stream & quality") }
         entry(SettingsPage.Playback, "Preferred platform Kick YouTube Twitch Rumble") {
             ChoiceRow(
                 "Preferred platform",
@@ -294,6 +426,7 @@ fun SettingsScreen(
                 headlineContent = { Text("Open supported links") },
                 supportingContent = { Text("Choose in Android's settings whether destiny.gg/bigscreen links open in Tinyscreen") },
                 trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                colors = transparentListItemColors(),
                 modifier = Modifier.clickable(role = Role.Button) {
                     try { context.startActivity(intent) } catch (_: ActivityNotFoundException) {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.data))
@@ -328,6 +461,7 @@ fun SettingsScreen(
                     )
                 },
                 trailingContent = { Text("${(fontScale * 100).toInt()}%") },
+                colors = transparentListItemColors(),
             )
         }
         toggle(SettingsPage.Chat, "Timestamps", null, settings.showTimestamps) { v -> onChange { it.copy(showTimestamps = v) } }
@@ -372,13 +506,13 @@ fun SettingsScreen(
         toggle(SettingsPage.Filters, "Show removed messages", "Keep messages from muted/banned users, struck through", settings.showRemoved) { v -> onChange { it.copy(showRemoved = v) } }
 
         toggle(SettingsPage.Notifications, "Whisper notifications", "Notify when someone whispers you while the app is in the background", settings.notifyWhispers) { v ->
-            if (v) enableNotification { it.copy(notifyWhispers = true) } else onChange { it.copy(notifyWhispers = false) }
+            if (v) enableNotification("whispers") { it.copy(notifyWhispers = true) } else onChange { it.copy(notifyWhispers = false) }
         }
         toggle(SettingsPage.Notifications, "Highlight notifications", "Notify when you're mentioned while the app is in the background; custom highlight words and users only notify while chat stays connected", settings.notifyHighlights) { v ->
-            if (v) enableNotification { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
+            if (v) enableNotification("mentions and highlights") { it.copy(notifyHighlights = true) } else onChange { it.copy(notifyHighlights = false) }
         }
         toggle(SettingsPage.Notifications, "Stream live notifications", "Notify when Destiny goes live while the app is in the background", settings.notifyStreamLive) { v ->
-            if (v) enableNotification { it.copy(notifyStreamLive = true) } else onChange { it.copy(notifyStreamLive = false) }
+            if (v) enableNotification("when Destiny goes live") { it.copy(notifyStreamLive = true) } else onChange { it.copy(notifyStreamLive = false) }
         }
 
         val isDark = LocalIsDarkTheme.current
@@ -403,6 +537,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Filled.Schedule, null) },
                     headlineContent = { Text("Dark starts") },
                     supportingContent = { Text(formatScheduleTime(context, settings.darkStartMinutes)) },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button) { editingScheduleTime = "start" },
                 )
             }
@@ -411,6 +546,7 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Filled.Schedule, null) },
                     headlineContent = { Text("Dark ends") },
                     supportingContent = { Text(formatScheduleTime(context, settings.darkEndMinutes)) },
+                    colors = transparentListItemColors(),
                     modifier = Modifier.clickable(role = Role.Button) { editingScheduleTime = "end" },
                 )
             }
@@ -511,14 +647,14 @@ fun SettingsScreen(
                         items(SettingsPage.entries.size) { index ->
                             val p = SettingsPage.entries[index]
                             val selected = search.isEmpty() && p == open
-                            val tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            val tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                             ListItem(
                                 leadingContent = { Icon(p.icon, null, tint = tint) },
                                 headlineContent = { Text(p.title) },
                                 supportingContent = { Text(summary(p), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 colors = ListItemDefaults.colors(
-                                    containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                                    headlineColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    headlineColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                     supportingColor = tint,
                                 ),
                                 modifier = Modifier
@@ -560,6 +696,7 @@ fun SettingsScreen(
                             leadingContent = { Icon(p.icon, null) },
                             headlineContent = { Text(p.title) },
                             supportingContent = { Text(summary(p)) },
+                            colors = transparentListItemColors(),
                             modifier = Modifier.clickable(role = Role.Button) { page = p },
                         )
                     }
@@ -571,11 +708,11 @@ fun SettingsScreen(
         }
     }
 
-    when (notificationHelp) {
-        NotificationHelp.Rationale -> AlertDialog(
+    when (val help = notificationHelp) {
+        is NotificationHelp.Rationale -> AlertDialog(
             onDismissRequest = { notificationHelp = null; pendingNotify = null },
             title = { Text("Allow notifications?") },
-            text = { Text("Tinyscreen needs permission to tell you about whispers and mentions while it's in the background.") },
+            text = { Text("Tinyscreen needs permission to notify you about ${help.reason} while it's in the background.") },
             confirmButton = {
                 TextButton(onClick = { notificationHelp = null; permission.launch(notifications) }) { Text("Continue") }
             },
@@ -644,12 +781,39 @@ fun SettingsScreen(
             },
         )
     }
+    if (savingPlayerPreset) {
+        var presetName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { savingPlayerPreset = false },
+            title = { Text("Save controls preset") },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    label = { Text("Preset name") },
+                    placeholder = { Text("e.g. Commute, Fold tabletop") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = presetName.isNotBlank(),
+                    onClick = {
+                        onChange { it.withSavedPlayerPreset(presetName) }
+                        savingPlayerPreset = false
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { savingPlayerPreset = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 /** The pages Settings is split into, in the order the first page lists them. */
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
     Account("Account", "Log in, switch account, log out, platform chats", Icons.Filled.Person),
-    Playback("Playback", "Quality, preferred platform, background play, ads, links", Icons.Filled.PlayCircle),
+    Playback("Playback", "Presets, player controls, quality, platform, background play, ads", Icons.Filled.PlayCircle),
     Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
     Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),
     Notifications("Notifications", "Whispers and mentions while the app is in the background", Icons.Filled.Notifications),
@@ -659,7 +823,13 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
 /** One setting: the page it lives on, the [words] search looks through, and its row. */
 private class SettingsEntry(val page: SettingsPage, val words: String, val content: @Composable () -> Unit)
 
-private enum class NotificationHelp { Rationale, Blocked }
+private sealed interface NotificationHelp {
+    data class Rationale(val reason: String) : NotificationHelp
+    data object Blocked : NotificationHelp
+}
+
+@Composable
+private fun transparentListItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
 
 @Composable
 private fun Header(text: String) {
@@ -678,6 +848,7 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        colors = transparentListItemColors(),
         modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
     )
 }
@@ -685,6 +856,7 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ChoiceRow(title: String, subtitle: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = {
@@ -692,12 +864,26 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                 Text(subtitle)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                     options.forEach { option ->
+                        val chosen = option == selected
                         FilterChip(
-                            selected = option == selected,
+                            selected = chosen,
                             onClick = { onSelect(option) },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = scheme.primaryContainer,
+                                selectedLabelColor = scheme.onPrimaryContainer,
+                                selectedLeadingIconColor = scheme.onPrimaryContainer,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = chosen,
+                                borderColor = scheme.outlineVariant,
+                                selectedBorderColor = scheme.primary,
+                                selectedBorderWidth = 1.dp,
+                            ),
                             label = { Text(option) },
                             // Not by fill alone: the tick says which one is chosen
-                            leadingIcon = if (option == selected) {
+                            leadingIcon = if (chosen) {
                                 { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
                             } else {
                                 null
@@ -707,6 +893,7 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                 }
             }
         },
+        colors = transparentListItemColors(),
     )
 }
 
@@ -718,6 +905,167 @@ private fun QualityRow(title: String, subtitle: String, value: String, onSelect:
     ChoiceRow(title, subtitle, choices.map(Quality::label), Quality.label(current)) { label ->
         onSelect(choices.first { Quality.label(it) == label })
     }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerPresetRow(
+    config: PlayerControlsConfig,
+    customPresets: List<CustomPlayerPreset>,
+    onApplyBuiltIn: (PlayerPreset) -> Unit,
+    onApplyCustom: (CustomPlayerPreset) -> Unit,
+    onDeleteCustom: (String) -> Unit,
+    onSaveCurrent: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val matchedBuiltIn = PlayerPreset.matching(config)
+    val matchedCustom = if (matchedBuiltIn == null) {
+        customPresets.firstOrNull { config.matchesPreset(it.config) }
+    } else {
+        null
+    }
+    val subtitle = when {
+        matchedBuiltIn != null -> matchedBuiltIn.summary
+        matchedCustom != null -> "Saved preset · ${matchedCustom.config.buttons.size} buttons, ${matchedCustom.config.seekStepSeconds}s seek"
+        else -> "Custom · ${config.buttons.size} buttons, ${config.seekStepSeconds}s seek"
+    }
+    ListItem(
+        headlineContent = { Text("Player controls preset") },
+        supportingContent = {
+            Column {
+                Text(subtitle)
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    PlayerPreset.entries.forEach { preset ->
+                        val chosen = matchedBuiltIn == preset
+                        FilterChip(
+                            selected = chosen,
+                            onClick = { onApplyBuiltIn(preset) },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = scheme.primaryContainer,
+                                selectedLabelColor = scheme.onPrimaryContainer,
+                                selectedLeadingIconColor = scheme.onPrimaryContainer,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = chosen,
+                                borderColor = scheme.outlineVariant,
+                                selectedBorderColor = scheme.primary,
+                                selectedBorderWidth = 1.dp,
+                            ),
+                            label = { Text(preset.label) },
+                            leadingIcon = if (chosen) {
+                                { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    AssistChip(
+                        onClick = onSaveCurrent,
+                        shape = RoundedCornerShape(8.dp),
+                        label = { Text("Save current") },
+                        leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                    )
+                }
+                if (customPresets.isNotEmpty()) {
+                    Text(
+                        "Saved presets",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                    )
+                    customPresets.forEach { preset ->
+                        val chosen = matchedCustom?.id == preset.id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = chosen,
+                                onClick = { onApplyCustom(preset) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = scheme.primaryContainer,
+                                    selectedLabelColor = scheme.onPrimaryContainer,
+                                    selectedLeadingIconColor = scheme.onPrimaryContainer,
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = chosen,
+                                    borderColor = scheme.outlineVariant,
+                                    selectedBorderColor = scheme.primary,
+                                    selectedBorderWidth = 1.dp,
+                                ),
+                                label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = if (chosen) {
+                                    { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                                } else {
+                                    null
+                                },
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(onClick = { onDeleteCustom(preset.id) }) {
+                                Icon(Icons.Filled.Delete, "Delete ${preset.name}", tint = scheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        colors = transparentListItemColors(),
+    )
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerButtonsRow(selected: Set<PlayerButton>, onToggle: (PlayerButton) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    ListItem(
+        headlineContent = { Text("Overlay buttons") },
+        supportingContent = {
+            Column {
+                Text("Quick controls shown directly on the video player")
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    PlayerButton.entries.forEach { button ->
+                        val chosen = button in selected
+                        FilterChip(
+                            selected = chosen,
+                            onClick = { onToggle(button) },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = scheme.primaryContainer,
+                                selectedLabelColor = scheme.onPrimaryContainer,
+                                selectedLeadingIconColor = scheme.onPrimaryContainer,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = chosen,
+                                borderColor = scheme.outlineVariant,
+                                selectedBorderColor = scheme.primary,
+                                selectedBorderWidth = 1.dp,
+                            ),
+                            label = { Text(button.shortLabel) },
+                            leadingIcon = if (chosen) {
+                                { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        colors = transparentListItemColors(),
+    )
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -737,7 +1085,7 @@ private fun ThemePaletteRow(
                 Text(selected.summary)
                 androidx.compose.foundation.layout.FlowRow(
                     modifier = Modifier.padding(top = 8.dp),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                 ) {
                     AppTheme.entries.forEach { palette ->
@@ -747,13 +1095,13 @@ private fun ThemePaletteRow(
                         }
                         Row(
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (chosen) scheme.primaryContainer else Color.Transparent)
                                 .border(
-                                    width = if (chosen) 1.5.dp else 1.dp,
+                                    width = 1.dp,
                                     color = if (chosen) scheme.primary else scheme.outlineVariant,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                 )
                                 .selectable(selected = chosen, role = Role.RadioButton) { onSelect(palette) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -761,7 +1109,7 @@ private fun ThemePaletteRow(
                         ) {
                             Box(
                                 Modifier
-                                    .size(22.dp)
+                                    .size(20.dp)
                                     .clip(CircleShape)
                                     .border(1.dp, scheme.outlineVariant, CircleShape),
                             ) {
@@ -794,6 +1142,7 @@ private fun ThemePaletteRow(
                 }
             }
         },
+        colors = transparentListItemColors(),
     )
 }
 
@@ -839,6 +1188,7 @@ private fun WordsRow(title: String, words: List<String>, onEdit: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(if (words.isEmpty()) "None" else words.joinToString(", ")) },
+        colors = transparentListItemColors(),
         modifier = Modifier.clickable(onClickLabel = "Edit", role = Role.Button, onClick = onEdit),
     )
 }

@@ -41,8 +41,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -440,13 +444,38 @@ fun NativeChat(
         }
 
         if (status != ConnectionStatus.Connected) {
-            Text(
-                if (status == ConnectionStatus.Connecting) "Connecting…" else "Disconnected — tap to reconnect",
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().background(scheme.surfaceContainer)
-                    .clickable(role = Role.Button, onClickLabel = "Reconnect") { chat.reconnect() }.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+            val connecting = status == ConnectionStatus.Connecting
+            HorizontalDivider(color = scheme.outlineVariant)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(scheme.surfaceContainer)
+                    .clickable(role = Role.Button, onClickLabel = "Reconnect") { chat.reconnect() }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (connecting) Icons.Filled.Sync else Icons.Filled.WifiOff,
+                    null,
+                    tint = if (connecting) scheme.onSurfaceVariant else LocalChatPalette.current.error,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (connecting) "Connecting…" else "Disconnected — tap to reconnect",
+                    color = if (connecting) scheme.onSurfaceVariant else scheme.onSurface,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!connecting) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
 
         Autocomplete(

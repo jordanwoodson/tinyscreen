@@ -8,11 +8,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.CustomPlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.GestureScope
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
+import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
+import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
+import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
+import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
 import io.github.jordanwoodson.tinyscreen.settings.settingsCorruptionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +88,29 @@ class SettingsRepositoryTest {
         nativePlayer = false,
         adblock = false,
         sponsorBlock = false,
+        playerControls = PlayerPreset.Bedtime.config.copy(
+            resizeMode = VideoResizeMode.Fill,
+            showStatsOverlay = true,
+        ),
+        customPlayerPresets = listOf(
+            CustomPlayerPreset(
+                id = "gym",
+                name = "Gym",
+                config = PlayerControlsConfig(
+                    buttons = setOf(PlayerButton.AudioOnly, PlayerButton.VolumeBoost, PlayerButton.Lock),
+                    seekStepSeconds = 30,
+                    controlsTimeoutMs = 5_000L,
+                    swipeBrightnessVolume = GestureScope.Always,
+                    swipeSeek = false,
+                    doubleTapSeek = true,
+                    holdSpeed = 1.5f,
+                    pinchResize = false,
+                    resizeMode = VideoResizeMode.Stretch,
+                    showStatsOverlay = false,
+                    audioBoostDb = 9,
+                ),
+            ),
+        ),
         webChat = true,
         platformChatTabs = false,
         hiddenChatPlatforms = setOf("kick", "rumble"),
@@ -247,5 +276,69 @@ class SettingsRepositoryTest {
         assertTrue(repo.importJson(exported))
         assertEquals(custom, repo.current())
         assertFalse(repo.importJson("not valid json"))
+    }
+
+    @Test
+    fun builtInPresetsMatchAndApplyCleanly() {
+        for (preset in PlayerPreset.entries) {
+            assertEquals(preset, PlayerPreset.matching(preset.config))
+            // Transient stats / resize toggles keep the preset matched
+            val tweaked = preset.config.copy(
+                showStatsOverlay = !preset.config.showStatsOverlay,
+                resizeMode = preset.config.resizeMode.next(),
+            )
+            assertEquals(preset, PlayerPreset.matching(tweaked))
+        }
+
+        // Changing a core control field makes it Custom (null)
+        val customized = PlayerPreset.Xtra.config.copy(seekStepSeconds = 60)
+        assertEquals(null, PlayerPreset.matching(customized))
+
+        // Live preset enables low latency override
+        val base = AppSettings(lowLatency = false)
+        val liveApplied = base.applyPlayerPreset(PlayerPreset.Live)
+        assertEquals(PlayerPreset.Live.config, liveApplied.playerControls)
+        assertTrue(liveApplied.lowLatency)
+    }
+
+    @Test
+    fun customPlayerPresetsCanBeSavedAppliedAndDeleted() {
+        val tweaked = AppSettings().copy(
+            playerControls = PlayerPreset.Vod.config.copy(seekStepSeconds = 30, audioBoostDb = 6),
+        )
+        val saved = tweaked.withSavedPlayerPreset("Commute")
+        assertEquals(1, saved.customPlayerPresets.size)
+        assertEquals("Commute", saved.customPlayerPresets.first().name)
+        assertEquals(30, saved.customPlayerPresets.first().config.seekStepSeconds)
+
+        // Saving under the same name updates in place instead of duplicating
+        val updated = saved.copy(playerControls = PlayerPreset.Clean.config).withSavedPlayerPreset("commute")
+        assertEquals(1, updated.customPlayerPresets.size)
+        assertEquals(PlayerPreset.Clean.config, updated.customPlayerPresets.first().config)
+
+        // Applying and deleting work as expected
+        val applied = AppSettings().applyCustomPlayerPreset(saved.customPlayerPresets.first())
+        assertEquals(30, applied.playerControls.seekStepSeconds)
+        assertEquals(6, applied.playerControls.audioBoostDb)
+        assertTrue(updated.withoutCustomPlayerPreset(updated.customPlayerPresets.first().id).customPlayerPresets.isEmpty())
+    }
+
+    @Test
+    fun resizeModeCyclesAndConfigSanitizesOutOfRangeValues() {
+        assertEquals(VideoResizeMode.Fill, VideoResizeMode.Fit.next())
+        assertEquals(VideoResizeMode.Stretch, VideoResizeMode.Fill.next())
+        assertEquals(VideoResizeMode.FitWidth, VideoResizeMode.Stretch.next())
+        assertEquals(VideoResizeMode.Fit, VideoResizeMode.FitWidth.next())
+
+        val dirty = PlayerControlsConfig(
+            seekStepSeconds = 999,
+            controlsTimeoutMs = -50L,
+            holdSpeed = 9f,
+            audioBoostDb = 42,
+        ).sanitized()
+        assertEquals(120, dirty.seekStepSeconds)
+        assertEquals(0L, dirty.controlsTimeoutMs)
+        assertEquals(3f, dirty.holdSpeed)
+        assertEquals(12, dirty.audioBoostDb)
     }
 }

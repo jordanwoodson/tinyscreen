@@ -18,6 +18,8 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -32,10 +34,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -91,6 +98,12 @@ fun AppDrawer(
     onHistory: () -> Unit,
     onBrowse: () -> Unit = {},
 ) {
+    var linksExpanded by rememberSaveable { mutableStateOf(false) }
+    val itemColors = NavigationDrawerItemDefaults.colors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
     ModalDrawerSheet(Modifier.width(300.dp)) {
         LazyColumn(Modifier.weight(1f)) {
             item {
@@ -179,6 +192,7 @@ fun AppDrawer(
                     label = { Text("Big Screen Live") },
                     // Selected while it's what you're watching; from an embed, it's the way back
                     selected = onDestinyStream,
+                    colors = itemColors,
                     onClick = onBigscreen,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -229,14 +243,41 @@ fun AppDrawer(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
-            item { Section("Links") }
-            items(externalLinks) { link ->
-                NavigationDrawerItem(
-                    label = { Text(link.label) },
-                    selected = false,
-                    onClick = { onOpenUrl(link.url) },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .clickable(role = Role.Button, onClickLabel = if (linksExpanded) "Collapse links" else "Expand links") {
+                            linksExpanded = !linksExpanded
+                        }
+                        .padding(start = 28.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Links",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    Icon(
+                        if (linksExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            if (linksExpanded) {
+                items(externalLinks) { link ->
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(18.dp)) },
+                        label = { Text(link.label) },
+                        selected = false,
+                        onClick = { onOpenUrl(link.url) },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
         }
         // Always in reach, whatever the length of the lists above

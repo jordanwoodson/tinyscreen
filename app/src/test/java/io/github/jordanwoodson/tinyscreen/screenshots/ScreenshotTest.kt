@@ -148,6 +148,13 @@ class ScreenshotTest(private val display: Display) {
             waitFor("Search settings")
             capture("settings")
             if (display == Display.Phone || display == Display.Unfolded) {
+                click("Playback")
+                waitFor("Player controls preset")
+                capture("settings-playback")
+                if (display == Display.Phone) {
+                    compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick)
+                    waitFor("Layout and appearance")
+                }
                 click("Layout and appearance")
                 waitFor("Theme mode")
                 capture("settings-look")

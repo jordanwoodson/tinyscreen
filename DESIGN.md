@@ -72,9 +72,12 @@ motion:
 ## Composition
 
 - **Dense & ordered:** Video sits flush under the status bar on pure `#000000`; stream details and chat strips stay compact (38–44dp) so maximum height goes to video and chat lines.
-- **No decorative shadows:** Hierarchy uses tonal surface containers (`surfaceContainerLowest` → `Highest`) and crisp 1dp `outlineVariant` borders/dividers.
+- **No decorative shadows:** Hierarchy uses tonal surface containers (`surfaceContainerLowest` → `Highest`) and crisp 1dp `outlineVariant` borders/dividers (including a 1dp divider separating stream chrome from the chat bar in portrait/landscape).
+- **Single selection colour language:** Selected navigation items, filter chips, theme swatches, and tonal buttons use `primaryContainer`/`onPrimaryContainer` (with a 1dp `primary` border on chips); `secondary` gold is reserved for spotlight/sub-only accents and swatches.
+- **Seamless list surfaces:** `ListItem` inside `Scaffold`, `AlertDialog`, and `ModalBottomSheet` uses `Color.Transparent` so lists never leave a mismatched surface rectangle against their parent container.
 - **Breakpoints:** `<600dp` smallest width = Phone (`Portrait` / `Landscape`); `≥600dp` = Unfolded (`Beside` default, `Stacked` optional or tabletop hinge); `≥720dp` width = Two-pane Settings. Readable forms/lists cap at `640dp` centered.
 - **Touch targets:** Compact visual badges/chips preserve ≥40–48dp touch targets (`minimumInteractiveComponentSize` / `heightIn(min = 40.dp)`).
+- **Video player HUD & presets:** Customizable quick-action overlay buttons (40dp icon targets, 6dp pill chips) and one-tap control presets (`Xtra Pro`, `Live stream`, `VOD & catch-up`, `Minimal`, `Bedtime & audio`, plus user-saved presets) sit in both the player settings sheet and Settings → Playback. Optional monospace translucent Stats HUD (`Color.Black` at 72% alpha, 1dp 14% white border) pins top-left without blocking gestures.
 
 ## Voice
 

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import io.github.jordanwoodson.tinyscreen.net.Http
 import java.io.IOException
 
@@ -159,6 +160,10 @@ data class AppSettings(
     val adblock: Boolean = true,
     /** Skip sponsor/self-promo/intro segments on YouTube VODs using SponsorBlock. */
     val sponsorBlock: Boolean = true,
+    /** Video player overlay buttons, gestures, seek steps, stats HUD, and boost. */
+    val playerControls: PlayerControlsConfig = PlayerPreset.Xtra.config,
+    /** User-saved custom player control presets. */
+    val customPlayerPresets: List<CustomPlayerPreset> = emptyList(),
     // Chat
     val webChat: Boolean = false,
     val platformChatTabs: Boolean = true,
@@ -204,11 +209,37 @@ data class AppSettings(
     fun toggleFavoriteEmote(prefix: String): AppSettings =
         copy(favoriteEmotes = if (prefix in favoriteEmotes) favoriteEmotes - prefix else (listOf(prefix) + favoriteEmotes).take(FAVORITE_EMOTES))
 
+    /** Applies a built-in [PlayerPreset], preserving transient stats/resize only when appropriate. */
+    fun applyPlayerPreset(preset: PlayerPreset): AppSettings = copy(
+        playerControls = preset.config.sanitized(),
+        lowLatency = preset.lowLatencyOverride ?: lowLatency,
+    )
+
+    /** Applies a user-saved [CustomPlayerPreset]. */
+    fun applyCustomPlayerPreset(preset: CustomPlayerPreset): AppSettings = copy(
+        playerControls = preset.config.sanitized(),
+    )
+
+    /** Saves the current [playerControls] under [name], replacing any existing custom preset with the same name. */
+    fun withSavedPlayerPreset(name: String): AppSettings {
+        val clean = name.trim().take(32)
+        if (clean.isEmpty()) return this
+        val id = clean.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "preset-${System.currentTimeMillis()}" }
+        val entry = CustomPlayerPreset(id = id, name = clean, config = playerControls.sanitized())
+        val updated = (customPlayerPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+            .takeLast(MAX_CUSTOM_PRESETS)
+        return copy(customPlayerPresets = updated)
+    }
+
+    fun withoutCustomPlayerPreset(id: String): AppSettings =
+        copy(customPlayerPresets = customPlayerPresets.filterNot { it.id == id })
+
     companion object {
         val chatLineChoices = listOf(150, 300, 500, 1000)
         const val CHAT_LINES_UNPINNED = 2_000
         const val RECENT_EMOTES = 16
         const val FAVORITE_EMOTES = 24
+        const val MAX_CUSTOM_PRESETS = 12
     }
 }
 
@@ -244,6 +275,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val nativePlayer = booleanPreferencesKey("native_player")
         val adblock = booleanPreferencesKey("adblock")
         val sponsorBlock = booleanPreferencesKey("sponsor_block")
+        val playerControls = stringPreferencesKey("player_controls")
+        val customPlayerPresets = stringPreferencesKey("custom_player_presets")
         val webChat = booleanPreferencesKey("web_chat")
         val platformChatTabs = booleanPreferencesKey("platform_chat_tabs")
         val hiddenChatPlatforms = stringSetPreferencesKey("hidden_chat_platforms")
@@ -315,6 +348,12 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             nativePlayer = this[Keys.nativePlayer] ?: d.nativePlayer,
             adblock = this[Keys.adblock] ?: d.adblock,
             sponsorBlock = this[Keys.sponsorBlock] ?: d.sponsorBlock,
+            playerControls = this[Keys.playerControls]
+                ?.let { runCatching { Http.json.decodeFromString(PlayerControlsConfig.serializer(), it).sanitized() }.getOrNull() }
+                ?: d.playerControls,
+            customPlayerPresets = this[Keys.customPlayerPresets]
+                ?.let { runCatching { Http.json.decodeFromString(ListSerializer(CustomPlayerPreset.serializer()), it) }.getOrNull() }
+                ?: d.customPlayerPresets,
             webChat = this[Keys.webChat] ?: d.webChat,
             platformChatTabs = this[Keys.platformChatTabs] ?: d.platformChatTabs,
             hiddenChatPlatforms = this[Keys.hiddenChatPlatforms] ?: d.hiddenChatPlatforms,
@@ -406,6 +445,12 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.nativePlayer, old.nativePlayer, new.nativePlayer)
         putIfChanged(Keys.adblock, old.adblock, new.adblock)
         putIfChanged(Keys.sponsorBlock, old.sponsorBlock, new.sponsorBlock)
+        if (old.playerControls != new.playerControls) {
+            this[Keys.playerControls] = Http.json.encodeToString(PlayerControlsConfig.serializer(), new.playerControls.sanitized())
+        }
+        if (old.customPlayerPresets != new.customPlayerPresets) {
+            this[Keys.customPlayerPresets] = Http.json.encodeToString(ListSerializer(CustomPlayerPreset.serializer()), new.customPlayerPresets)
+        }
         putIfChanged(Keys.webChat, old.webChat, new.webChat)
         putIfChanged(Keys.platformChatTabs, old.platformChatTabs, new.platformChatTabs)
         putIfChanged(Keys.hiddenChatPlatforms, old.hiddenChatPlatforms, new.hiddenChatPlatforms)

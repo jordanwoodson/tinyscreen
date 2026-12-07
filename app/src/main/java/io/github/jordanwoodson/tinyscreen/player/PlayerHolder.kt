@@ -27,6 +27,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistTracker
@@ -110,6 +111,10 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     private val _bytesTransferred = MutableStateFlow(0L)
     /** Total media bytes downloaded this session, for the player's data-usage readout. */
     val bytesTransferred: StateFlow<Long> = _bytesTransferred.asStateFlow()
+
+    private val _droppedFrames = MutableStateFlow(0)
+    /** Video frames dropped on the current stream, shown in the Stats HUD. */
+    val droppedFrames: StateFlow<Int> = _droppedFrames.asStateFlow()
 
     private val transferListener = object : TransferListener {
         override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
@@ -211,25 +216,27 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     private var qualityPickedByHand = false
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    private val _audioBoost = MutableStateFlow(false)
-    /** Gentle +6 dB loudness boost for quiet streams and embeds. */
-    val audioBoost: StateFlow<Boolean> = _audioBoost.asStateFlow()
+    private val _audioBoostDb = MutableStateFlow(0)
+    /** Adjustable loudness boost in dB (0 = off, up to +12 dB) for quiet streams and embeds. */
+    val audioBoostDb: StateFlow<Int> = _audioBoostDb.asStateFlow()
 
-    fun setAudioBoost(enabled: Boolean) {
-        if (_audioBoost.value == enabled) return
-        _audioBoost.value = enabled
+    fun setAudioBoostDb(db: Int) {
+        val clamped = db.coerceIn(0, 12)
+        if (_audioBoostDb.value == clamped) return
+        _audioBoostDb.value = clamped
         applyAudioBoost()
     }
 
     private fun applyAudioBoost() {
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
-        if (!_audioBoost.value) return
+        val db = _audioBoostDb.value
+        if (db <= 0) return
         val sessionId = player.audioSessionId
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
         runCatching {
             LoudnessEnhancer(sessionId).apply {
-                setTargetGain(600) // +6 dB
+                setTargetGain(db * 100) // LoudnessEnhancer expects millibels (100 mB = 1 dB)
                 enabled = true
                 loudnessEnhancer = this
             }
@@ -266,6 +273,11 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         if (io.github.jordanwoodson.tinyscreen.BuildConfig.DEBUG) {
             player.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger("TinyPlayer"))
         }
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (droppedFrames > 0) _droppedFrames.value += droppedFrames
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 _qualities.value = videoQualities(tracks)
@@ -290,7 +302,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (_audioBoost.value) applyAudioBoost()
+                if (_audioBoostDb.value > 0) applyAudioBoost()
             }
         })
         // A playback that ran out of attempts while the network was flaky gets a fresh start when it's back
@@ -346,6 +358,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             _selectedQuality.value = null
             applyQuality(defaultQuality)
             _surfaceKey.value++
+            _droppedFrames.value = 0
             // A VOD's speed doesn't carry into live, where the speed control is usually hidden
             if (stream.isLive) player.setPlaybackSpeed(1f)
             languages.clearStreamOverrides()
@@ -670,11 +683,20 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         }
     }
 
-    // --- Live helpers ---
+    // --- Live & seek helpers ---
 
     fun goLive() {
         player.seekToDefaultPosition()
         resume()
+    }
+
+    /** Seeks relative to the current position by [deltaMs], clamped to the playable duration. */
+    fun seekBy(deltaMs: Long) {
+        if (!player.isCurrentMediaItemSeekable) return
+        val duration = player.duration
+        val maxPos = if (duration != C.TIME_UNSET && duration > 0) duration else Long.MAX_VALUE
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, maxPos)
+        player.seekTo(target)
     }
 
     private companion object {
