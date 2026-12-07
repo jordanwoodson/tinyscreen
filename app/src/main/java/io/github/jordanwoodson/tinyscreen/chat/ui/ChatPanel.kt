@@ -110,6 +110,7 @@ import io.github.jordanwoodson.tinyscreen.chat.PollState
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
 import java.text.SimpleDateFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
@@ -410,7 +411,7 @@ fun NativeChat(
                     if (me?.isModerator == true) {
                         Text(
                             "Remove Event",
-                            color = ChatColors.Error,
+                            color = LocalChatPalette.current.error,
                             fontSize = 12.sp,
                             modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
                                 .clickable(role = Role.Button) { chat.removeEvent(ev.uuid); expandedEvent = null }
@@ -647,6 +648,7 @@ private data class Unseen(val count: Int, val mentions: Int)
 /** "12 new · 2 mentions": what arrived below while you were reading; tap to jump back down. */
 @Composable
 private fun NewMessagesPill(unseen: Unseen, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalChatPalette.current
     val text = buildAnnotatedString {
         if (unseen.count == 0) {
             append("Back to the latest")
@@ -654,7 +656,7 @@ private fun NewMessagesPill(unseen: Unseen, onClick: () -> Unit, modifier: Modif
             append("${unseen.count} new")
             if (unseen.mentions > 0) {
                 append(" · ")
-                withStyle(SpanStyle(color = ChatColors.Link, fontWeight = FontWeight.Bold)) {
+                withStyle(SpanStyle(color = palette.link, fontWeight = FontWeight.Bold)) {
                     append("${unseen.mentions} mention${if (unseen.mentions == 1) "" else "s"}")
                 }
             }
@@ -669,8 +671,8 @@ private fun NewMessagesPill(unseen: Unseen, onClick: () -> Unit, modifier: Modif
             .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = ChatColors.Bright, fontSize = 13.sp)
-        Icon(Icons.Filled.KeyboardArrowDown, null, tint = ChatColors.Bright)
+        Text(text, color = palette.bright, fontSize = 13.sp)
+        Icon(Icons.Filled.KeyboardArrowDown, null, tint = palette.bright)
     }
 }
 
@@ -708,6 +710,7 @@ private fun ChatInput(
     }
     val subLocked = subOnly > 0 && me?.isPrivileged != true && (me?.subTier ?: 0) < subOnly
     val scheme = MaterialTheme.colorScheme
+    val palette = LocalChatPalette.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -738,7 +741,7 @@ private fun ChatInput(
                 Icon(
                     Icons.Filled.Lock,
                     "Subscriber-only mode",
-                    tint = Color(0xFFFFC531),
+                    tint = palette.spotlight,
                     modifier = Modifier.padding(end = 6.dp).size(16.dp),
                 )
             }
@@ -766,7 +769,7 @@ private fun ChatInput(
                     keyboardActions = KeyboardActions(onSend = { if (value.text.isBlank() && me == null) onLogin() else onSend() }),
                     maxLines = 4,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = ChatColors.Bright,
+                        color = palette.bright,
                         fontSize = (14 * settings.chatFontScale).sp,
                     ),
                     cursorBrush = SolidColor(scheme.primary),
@@ -794,7 +797,7 @@ private fun ChatInput(
                 Text(
                     "${value.text.length}/512",
                     fontSize = 11.sp,
-                    color = if (value.text.length > 512) ChatColors.Error else scheme.onSurfaceVariant,
+                    color = if (value.text.length > 512) palette.error else scheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
@@ -879,7 +882,7 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
                     EmoteImage(emote, 0.7f, animate = false)
                     Spacer(Modifier.width(4.dp))
                 }
-                Text(s, color = ChatColors.Bright, fontSize = 13.sp)
+                Text(s, color = LocalChatPalette.current.bright, fontSize = 13.sp)
             }
         }
     }
@@ -905,8 +908,9 @@ private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
     ) {
         val full = MaterialTheme.colorScheme.surfaceContainerHighest
         val spent = MaterialTheme.colorScheme.surfaceContainer
+        val palette = LocalChatPalette.current
         events.forEach { ev ->
-            val color = eventColor(ev)
+            val color = eventColor(ev, palette)
             val total = (ev.expiresAt - ev.timestamp).coerceAtLeast(1)
             val left = ((ev.expiresAt - now).toFloat() / total).coerceIn(0f, 1f)
             Box(
@@ -960,7 +964,7 @@ private fun PinnedStrip(
                 ChatLineView(line, ctx.copy(showTime = false, focused = emptySet(), me = null), actions, inline, maxLines = if (expanded) Int.MAX_VALUE else 1)
             }
             if (expanded && canUnpin) {
-                TextButton(onClick = onUnpin) { Text("Unpin for everyone", color = ChatColors.Error) }
+                TextButton(onClick = onUnpin) { Text("Unpin for everyone", color = LocalChatPalette.current.error) }
             }
         }
         if (!forceCompact) {
@@ -981,6 +985,7 @@ private fun PinnedStrip(
 /** A filter that's on, over the top of chat: tap to turn it off. */
 @Composable
 private fun FilterChipOverlay(label: String, offLabel: String, onOff: () -> Unit) {
+    val palette = LocalChatPalette.current
     Row(
         Modifier
             .padding(start = 6.dp, top = 6.dp)
@@ -990,9 +995,9 @@ private fun FilterChipOverlay(label: String, offLabel: String, onOff: () -> Unit
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = ChatColors.Bright, fontSize = 12.sp)
+        Text(label, color = palette.bright, fontSize = 12.sp)
         Spacer(Modifier.width(4.dp))
-        Icon(Icons.Filled.Close, null, tint = ChatColors.Bright, modifier = Modifier.size(14.dp))
+        Icon(Icons.Filled.Close, null, tint = palette.bright, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -1017,11 +1022,12 @@ private fun PollPanel(
     val winner = if (poll.ended && poll.totalVotes > 0) poll.totals.indices.maxByOrNull { poll.totals[it] } else null
     var collapsed by rememberSaveable(poll.startMs) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val palette = LocalChatPalette.current
     Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer).padding(start = 10.dp, bottom = if (collapsed) 4.dp else 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 poll.question,
-                color = ChatColors.Bright,
+                color = palette.bright,
                 fontWeight = FontWeight.Bold,
                 fontSize = fontSize,
                 maxLines = if (collapsed) 1 else Int.MAX_VALUE,
@@ -1072,17 +1078,17 @@ private fun PollPanel(
                     if (!hideCounts) {
                         Box(
                             Modifier.fillMaxWidth(pct).height(40.dp).background(
-                                if (winner == i) Color(0xFF4C7C42) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                if (winner == i) palette.pollWinner else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                 RoundedCornerShape(6.dp),
                             ),
                         )
                     }
                     Row(Modifier.padding(horizontal = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(20.dp).background(scheme.surfaceContainerHighest, CircleShape), contentAlignment = Alignment.Center) {
-                            Text("${i + 1}", color = ChatColors.Bright, fontSize = 11.sp)
+                            Text("${i + 1}", color = palette.bright, fontSize = 11.sp)
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(option, color = ChatColors.Bright, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(option, color = palette.bright, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!hideCounts) {
                             Text("${(pct * 100).toInt()}% ($votes votes)", color = scheme.onSurfaceVariant, fontSize = 12.sp)
                         } else if (mine) {

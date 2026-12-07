@@ -90,6 +90,8 @@ import io.github.jordanwoodson.tinyscreen.chat.UserInfo
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.Times
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -209,7 +211,7 @@ fun InlineEmotePanel(
                         Icon(
                             if (fav) Icons.Filled.Star else Icons.Outlined.StarBorder,
                             if (fav) "Remove favorite" else "Add favorite",
-                            tint = if (fav) Color(0xFFFFC531) else scheme.onSurfaceVariant,
+                            tint = if (fav) LocalChatPalette.current.spotlight else scheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -283,7 +285,7 @@ private fun EmoteCell(e: Emote, allowed: Boolean, scale: Float, onPick: () -> Un
         // Wide emotes shrink to fit the cell
         val fit = minOf(scale, 44f / e.width.coerceAtLeast(1), 40f / e.height.coerceAtLeast(1))
         EmoteImage(e, fit, animate = false, onLoaded = { loaded = true })
-        if (!allowed) Icon(Icons.Filled.Lock, "Locked", tint = Color.White, modifier = Modifier.size(12.dp).align(Alignment.BottomEnd))
+        if (!allowed) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(12.dp).align(Alignment.BottomEnd))
     }
 }
 
@@ -355,7 +357,7 @@ fun UserListSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            buildAnnotatedString { withStyle(usernameStyle(u, flairs)) { append(u.nick) } },
+                            buildAnnotatedString { withStyle(usernameStyle(u, flairs, LocalChatPalette.current, LocalIsDarkTheme.current)) { append(u.nick) } },
                             modifier = Modifier.weight(1f),
                             fontSize = 14.sp,
                         )
@@ -420,7 +422,7 @@ fun UserInfoSheet(
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             item {
                 Text(
-                    buildAnnotatedString { withStyle(usernameStyle(user, flairs)) { append(user.nick) } },
+                    buildAnnotatedString { withStyle(usernameStyle(user, flairs, LocalChatPalette.current, LocalIsDarkTheme.current)) { append(user.nick) } },
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 if (notFound) Text("User not found.", color = MaterialTheme.colorScheme.error)
@@ -442,7 +444,7 @@ fun UserInfoSheet(
                     if (w.platform != null && w.id != null) {
                         Text(
                             "Watching ${Embed.platformName(w.platform)}/${w.id}",
-                            color = ChatColors.Link,
+                            color = LocalChatPalette.current.link,
                             modifier = Modifier.clickable { onOpenEmbed(Embed(w.platform, w.id)) }.padding(vertical = 4.dp),
                         )
                     }

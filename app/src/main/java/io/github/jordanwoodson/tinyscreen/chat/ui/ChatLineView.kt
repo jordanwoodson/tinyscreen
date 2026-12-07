@@ -81,33 +81,34 @@ import io.github.jordanwoodson.tinyscreen.chat.LinkTag
 import io.github.jordanwoodson.tinyscreen.chat.PaidEvent
 import io.github.jordanwoodson.tinyscreen.chat.Segment
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.ui.theme.ChatPalette
+import io.github.jordanwoodson.tinyscreen.ui.theme.DarkChatPalette
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
+import io.github.jordanwoodson.tinyscreen.ui.theme.ensureChatColorContrast
 import java.util.Date
 
 /**
- * destiny.gg chat's own colours for what's written in it. What chat is drawn on (the panel, your own
- * messages, cards, the input) comes from the theme instead, so Material You and Pure black reach it.
+ * Compatibility facade for the default dark destiny.gg chat colours. Composables read
+ * [LocalChatPalette] so light, dark and high-contrast themes stay legible everywhere.
  */
 object ChatColors {
-    val Text = Color(0xFFB9B9B9)
-    val Bright = Color(0xFFDEDEDE)
-    val Username = Color(0xFFDCDCDC)
-    // Lighter than the site's #5a5a5a, which is too faint to read on a phone held at arm's length
-    val Time = Color(0xFF8C8C8C)
-    val Link = Color(0xFF02C2FF)
-    val Green = Color(0xFF6CA528)
-    /** "HITS" on a running combo: the site's red, lifted until it's readable on near-black. */
-    val Hits = Color(0xFFEF5350)
-    val Highlight = Color(0xFF06263E)
-    val Censored = Color(0xFF4A8ECC)
-    val Historical = Color(0xFF999999)
-    val Nsfw = Color(0xFFFF0000)
-    val Nsfl = Color(0xFFFFF000)
-    val Spoilers = Color(0xFFFF80CE)
-    val Broadcast = Color(0xFFEDEA12)
-    val Error = Color(0xFFFF8A80)
-    val Rainbow = Brush.linearGradient(
-        listOf(0, 45, 90, 135, 180, 225, 270, 315, 360).map { Color.hsl(it.toFloat(), 1f, 0.65f) },
-    )
+    val Text = DarkChatPalette.text
+    val Bright = DarkChatPalette.bright
+    val Username = DarkChatPalette.username
+    val Time = DarkChatPalette.time
+    val Link = DarkChatPalette.link
+    val Green = DarkChatPalette.green
+    val Hits = DarkChatPalette.hits
+    val Highlight = DarkChatPalette.highlight
+    val Censored = DarkChatPalette.censored
+    val Historical = DarkChatPalette.historical
+    val Nsfw = DarkChatPalette.nsfw
+    val Nsfl = DarkChatPalette.nsfl
+    val Spoilers = DarkChatPalette.spoilers
+    val Broadcast = DarkChatPalette.broadcast
+    val Error = DarkChatPalette.error
+    val Rainbow = DarkChatPalette.rainbow
 }
 
 /** Everything a line needs from the panel, bundled so rows recompose cheaply. */
@@ -149,14 +150,19 @@ data class LineActions(
 )
 
 
-fun usernameStyle(user: ChatUser, flairs: Map<String, Flair>): SpanStyle {
+fun usernameStyle(
+    user: ChatUser,
+    flairs: Map<String, Flair>,
+    palette: ChatPalette = DarkChatPalette,
+    darkTheme: Boolean = true,
+): SpanStyle {
     val decider = user.features.mapNotNull { flairs[it] }
         .sortedBy { it.priority }
         .firstOrNull { it.rainbow || it.color != null }
     return when {
-        decider == null -> SpanStyle(color = ChatColors.Username, fontWeight = FontWeight.Medium)
-        decider.rainbow -> SpanStyle(brush = ChatColors.Rainbow, fontWeight = FontWeight.Medium)
-        else -> SpanStyle(color = Color(decider.color!!), fontWeight = FontWeight.Medium)
+        decider == null -> SpanStyle(color = palette.username, fontWeight = FontWeight.Medium)
+        decider.rainbow -> SpanStyle(brush = palette.rainbow, fontWeight = FontWeight.Medium)
+        else -> SpanStyle(color = ensureChatColorContrast(Color(decider.color!!), darkTheme), fontWeight = FontWeight.Medium)
     }
 }
 
@@ -182,32 +188,40 @@ fun ChatLineView(
         is ChatLine.User -> UserLine(line, ctx, actions, continued, censored, highlighted, inlineContent, bare, maxLines)
         is ChatLine.Combo -> ComboLine(line, ctx)
         is ChatLine.Info -> InfoLine(line, ctx, actions)
-        is ChatLine.Broadcast -> Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 3.dp)
-                .border(1.dp, ChatColors.Broadcast, RoundedCornerShape(6.dp))
-                .padding(8.dp),
-        ) {
-            Text(
-                buildAnnotatedString {
-                    line.user?.let { u -> withStyle(usernameStyle(u, ctx.flairs)) { append(u.nick) }; append(": ") }
-                    appendSegments(line.segments, ctx, actions, null)
-                },
-                inlineContent = inlineContent,
-                style = TextStyle(color = ChatColors.Broadcast, fontSize = ctx.fontSize),
-            )
+        is ChatLine.Broadcast -> {
+            val palette = LocalChatPalette.current
+            val dark = LocalIsDarkTheme.current
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .border(1.dp, palette.broadcast, RoundedCornerShape(6.dp))
+                    .padding(8.dp),
+            ) {
+                Text(
+                    buildAnnotatedString {
+                        line.user?.let { u -> withStyle(usernameStyle(u, ctx.flairs, palette, dark)) { append(u.nick) }; append(": ") }
+                        appendSegments(line.segments, ctx, actions, null, palette = palette)
+                    },
+                    inlineContent = inlineContent,
+                    style = TextStyle(color = palette.broadcast, fontSize = ctx.fontSize),
+                )
+            }
         }
-        is ChatLine.Death -> Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("☠ ", fontSize = ctx.fontSize)
-            Text(
-                buildAnnotatedString {
-                    withStyle(usernameStyle(line.user, ctx.flairs)) { append(line.user.nick) }
-                    append(" ")
-                    append(line.text)
-                },
-                style = TextStyle(color = ChatColors.Text, fontSize = ctx.fontSize, fontStyle = FontStyle.Italic),
-            )
+        is ChatLine.Death -> {
+            val palette = LocalChatPalette.current
+            val dark = LocalIsDarkTheme.current
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("☠ ", fontSize = ctx.fontSize, color = palette.text)
+                Text(
+                    buildAnnotatedString {
+                        withStyle(usernameStyle(line.user, ctx.flairs, palette, dark)) { append(line.user.nick) }
+                        append(" ")
+                        append(line.text)
+                    },
+                    style = TextStyle(color = palette.text, fontSize = ctx.fontSize, fontStyle = FontStyle.Italic),
+                )
+            }
         }
         is ChatLine.Event -> EventCard(
             event = line.event,
@@ -239,21 +253,23 @@ private fun UserLine(
     val dimmed = ctx.focused.isNotEmpty() && line.user.key !in ctx.focused && line.mentions.none { it in ctx.focused }
     var tagRevealed by remember(line.key) { mutableStateOf(false) }
     val blurLinks = ctx.blurTaggedLinks && line.linkTag != null && !tagRevealed
+    val palette = LocalChatPalette.current
+    val dark = LocalIsDarkTheme.current
     val ownBackground = MaterialTheme.colorScheme.surfaceContainer
     val bg = when {
         line.whisper -> ownBackground
-        highlighted -> ChatColors.Highlight
+        highlighted -> palette.highlight
         own && !bare -> ownBackground
         else -> Color.Transparent
     }
     val text = buildAnnotatedString {
         if (ctx.showTime || line.historical) {
-            withStyle(SpanStyle(color = ChatColors.Time, fontSize = ctx.fontSize * 0.8f)) { append(ctx.timeFormat.format(Date(line.timestamp)) + " ") }
+            withStyle(SpanStyle(color = palette.time, fontSize = ctx.fontSize * 0.8f)) { append(ctx.timeFormat.format(Date(line.timestamp)) + " ") }
         }
         if (bare) {
             // Nothing before the message
         } else if (continued && !line.whisper) {
-            withStyle(SpanStyle(color = Color(0xFF414141))) { append("> ") }
+            withStyle(SpanStyle(color = palette.continuation)) { append("> ") }
         } else {
             if (!ctx.hideFlairs) {
                 line.user.features.mapNotNull { ctx.flairs[it] }
@@ -262,9 +278,9 @@ private fun UserLine(
                     .forEach { f -> appendInlineContent("flair:${f.name}", f.label); append(" ") }
             }
             val nameStyle = if (line.whisper) {
-                SpanStyle(color = Color.White, background = ChatColors.Censored)
+                SpanStyle(color = Color.White, background = palette.censored)
             } else {
-                usernameStyle(line.user, ctx.flairs)
+                usernameStyle(line.user, ctx.flairs, palette, dark)
             }
             withLink(LinkAnnotation.Clickable("user:${line.user.nick}", TextLinkStyles(nameStyle)) { actions.onUser(line.user.nick) }) {
                 append(if (line.whisper) " ${line.user.nick} " else line.user.nick)
@@ -278,17 +294,17 @@ private fun UserLine(
             )
         }
         if (censored) {
-            withLink(LinkAnnotation.Clickable("reveal:${line.user.key}", TextLinkStyles(SpanStyle(color = ChatColors.Censored))) { actions.onReveal(line.user.key) }) {
+            withLink(LinkAnnotation.Clickable("reveal:${line.user.key}", TextLinkStyles(SpanStyle(color = palette.censored))) { actions.onReveal(line.user.key) }) {
                 append("<censored>")
             }
         } else {
             val base = when {
-                line.historical -> SpanStyle(color = ChatColors.Historical)
-                line.greentext && ctx.greentext -> SpanStyle(color = ChatColors.Green)
-                own || highlighted -> SpanStyle(color = ChatColors.Bright)
-                else -> SpanStyle(color = ChatColors.Text)
+                line.historical -> SpanStyle(color = palette.historical)
+                line.greentext && ctx.greentext -> SpanStyle(color = palette.green)
+                own || highlighted -> SpanStyle(color = palette.bright)
+                else -> SpanStyle(color = palette.text)
             }.let { if (line.action) it.copy(fontStyle = FontStyle.Italic) else it }
-            withStyle(base) { appendSegments(line.segments, ctx, actions, line.linkTag, blurLinks = blurLinks, onRevealTag = { tagRevealed = true }) }
+            withStyle(base) { appendSegments(line.segments, ctx, actions, line.linkTag, blurLinks = blurLinks, onRevealTag = { tagRevealed = true }, palette = palette) }
         }
     }
     val previewYoutube = remember(line.key, ctx.inlineLinkPreviews, blurLinks, censored) {
@@ -322,7 +338,7 @@ private fun UserLine(
             // The same menu for TalkBack and keyboards, which can't make the touch gesture above
             .semantics { onLongClick(label = "Message options") { currentActions.onMessageMenu(currentLine); true } }
             .background(bg)
-            .then(if (spotlit) Modifier.border(1.dp, Color(0xFFFFC531), RoundedCornerShape(4.dp)) else Modifier)
+            .then(if (spotlit) Modifier.border(1.dp, palette.spotlight, RoundedCornerShape(4.dp)) else Modifier)
             .then(
                 if (tag != null) {
                     Modifier.drawBehind { drawRect(tag, size = Size(4.dp.toPx(), size.height), topLeft = Offset.Zero) }
@@ -338,7 +354,7 @@ private fun UserLine(
             style = TextStyle(
                 fontSize = ctx.fontSize,
                 lineHeight = ctx.fontSize * 1.43f,
-                color = ChatColors.Text,
+                color = palette.text,
             ),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
@@ -363,16 +379,17 @@ private fun AnnotatedString.Builder.appendSegments(
     tag: LinkTag?,
     blurLinks: Boolean = false,
     onRevealTag: (() -> Unit)? = null,
+    palette: ChatPalette = DarkChatPalette,
 ) {
     for (s in segments) {
         when (s) {
             is Segment.Text -> append(s.text)
             is Segment.EmoteSeg -> appendInlineContent("emote:${s.emote.prefix}", s.emote.prefix)
             is Segment.Mention -> withLink(
-                LinkAnnotation.Clickable("mention:${s.nick}", TextLinkStyles(SpanStyle(color = ChatColors.Bright, fontWeight = FontWeight.Medium))) { actions.onUser(s.nick) },
+                LinkAnnotation.Clickable("mention:${s.nick}", TextLinkStyles(SpanStyle(color = palette.bright, fontWeight = FontWeight.Medium))) { actions.onUser(s.nick) },
             ) { append(s.text) }
             is Segment.HashLink -> withLink(
-                LinkAnnotation.Clickable("hash:${s.embed.hash}", TextLinkStyles(SpanStyle(color = ChatColors.Link))) { actions.onEmbed(s.embed) },
+                LinkAnnotation.Clickable("hash:${s.embed.hash}", TextLinkStyles(SpanStyle(color = palette.link))) { actions.onEmbed(s.embed) },
             ) { append(s.text) }
             is Segment.Link -> {
                 if (blurLinks && onRevealTag != null) {
@@ -384,10 +401,10 @@ private fun AnnotatedString.Builder.appendSegments(
                     }
                     val style = SpanStyle(
                         color = when (tag) {
-                            LinkTag.Nsfl -> ChatColors.Nsfl
-                            LinkTag.Nsfw -> ChatColors.Nsfw
-                            LinkTag.Spoilers -> ChatColors.Spoilers
-                            null -> ChatColors.Link
+                            LinkTag.Nsfl -> palette.nsfl
+                            LinkTag.Nsfw -> palette.nsfw
+                            LinkTag.Spoilers -> palette.spoilers
+                            null -> palette.link
                         },
                         fontWeight = FontWeight.Medium,
                     )
@@ -395,10 +412,10 @@ private fun AnnotatedString.Builder.appendSegments(
                     continue
                 }
                 val decoration = when (tag) {
-                    LinkTag.Nsfw -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Nsfw.copy(alpha = 0.15f))
-                    LinkTag.Nsfl -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Nsfl.copy(alpha = 0.15f))
-                    LinkTag.Spoilers -> SpanStyle(color = ChatColors.Link, textDecoration = TextDecoration.Underline, background = ChatColors.Spoilers.copy(alpha = 0.15f))
-                    null -> SpanStyle(color = ChatColors.Link)
+                    LinkTag.Nsfw -> SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline, background = palette.nsfw.copy(alpha = 0.15f))
+                    LinkTag.Nsfl -> SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline, background = palette.nsfl.copy(alpha = 0.15f))
+                    LinkTag.Spoilers -> SpanStyle(color = palette.link, textDecoration = TextDecoration.Underline, background = palette.spoilers.copy(alpha = 0.15f))
+                    null -> SpanStyle(color = palette.link)
                 }
                 val onLinkTap: () -> Unit = {
                     val imageHandler = actions.onImage
@@ -439,7 +456,7 @@ fun rememberInlineContent(emotes: Collection<Emote>, flairs: Collection<Flair>, 
                 ) { AsyncImage(model = url, contentDescription = f.label, modifier = Modifier.size(w.dp, h.dp)) }
             }
             map[EMBED_BUTTON] = InlineTextContent(Placeholder((18 * scale).dp.toSp(), (14 * scale).dp.toSp(), PlaceholderVerticalAlign.TextCenter)) {
-                Icon(Icons.Filled.SmartDisplay, "Watch on bigscreen", tint = ChatColors.Link)
+                Icon(Icons.Filled.SmartDisplay, "Watch on bigscreen", tint = LocalChatPalette.current.link)
             }
         }
         map
@@ -448,6 +465,7 @@ fun rememberInlineContent(emotes: Collection<Emote>, flairs: Collection<Flair>, 
 
 @Composable
 private fun ComboLine(line: ChatLine.Combo, ctx: LineContext) {
+    val palette = LocalChatPalette.current
     val (size, bold) = when {
         line.count >= 50 -> 5f to true
         line.count >= 30 -> 4f to true
@@ -459,11 +477,11 @@ private fun ComboLine(line: ChatLine.Combo, ctx: LineContext) {
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         EmoteImage(line.emote, ctx.emoteScale, ctx.animate)
         Spacer(Modifier.width(6.dp))
-        Text("${line.count}", color = ChatColors.Bright, fontSize = ctx.fontSize * size, fontWeight = FontWeight.Bold)
-        Text(" × ", color = ChatColors.Bright, fontSize = ctx.fontSize)
+        Text("${line.count}", color = palette.bright, fontSize = ctx.fontSize * size, fontWeight = FontWeight.Bold)
+        Text(" × ", color = palette.bright, fontSize = ctx.fontSize)
         Text(
             if (line.completed) "C-C-C-COMBO" else "HITS",
-            color = if (line.completed) ChatColors.Bright else ChatColors.Hits,
+            color = if (line.completed) palette.bright else palette.hits,
             fontSize = ctx.fontSize,
             fontStyle = FontStyle.Italic,
             fontWeight = if (bold || !line.completed) FontWeight.Bold else FontWeight.Normal,
@@ -473,12 +491,13 @@ private fun ComboLine(line: ChatLine.Combo, ctx: LineContext) {
 
 @Composable
 private fun InfoLine(line: ChatLine.Info, ctx: LineContext, actions: LineActions) {
+    val palette = LocalChatPalette.current
     val (icon, color) = when (line.kind) {
-        InfoKind.Error -> Icons.Filled.ErrorOutline to ChatColors.Error
-        InfoKind.Status -> Icons.Outlined.Wifi to ChatColors.Bright
-        InfoKind.Command -> Icons.Filled.Campaign to ChatColors.Bright
-        InfoKind.Historical -> Icons.Filled.Info to ChatColors.Historical
-        InfoKind.Info -> Icons.Filled.Info to ChatColors.Bright
+        InfoKind.Error -> Icons.Filled.ErrorOutline to palette.error
+        InfoKind.Status -> Icons.Outlined.Wifi to palette.bright
+        InfoKind.Command -> Icons.Filled.Campaign to palette.bright
+        InfoKind.Historical -> Icons.Filled.Info to palette.historical
+        InfoKind.Info -> Icons.Filled.Info to palette.bright
     }
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
         Icon(icon, null, tint = color.copy(alpha = 0.7f), modifier = Modifier.size(16.dp).padding(top = 2.dp))
@@ -487,15 +506,15 @@ private fun InfoLine(line: ChatLine.Info, ctx: LineContext, actions: LineActions
             Text(line.text, color = color, fontSize = ctx.fontSize, lineHeight = ctx.fontSize * 1.43f)
             if (line.link != null) {
                 Row(Modifier.clickable { actions.onUrl(line.link) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(line.linkLabel ?: line.link, color = ChatColors.Link, fontSize = ctx.fontSize)
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = ChatColors.Link, modifier = Modifier.size(14.dp))
+                    Text(line.linkLabel ?: line.link, color = palette.link, fontSize = ctx.fontSize)
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = palette.link, modifier = Modifier.size(14.dp))
                 }
             }
         }
     }
 }
 
-fun eventColor(event: PaidEvent): Color = when {
+fun eventColor(event: PaidEvent, palette: ChatPalette = DarkChatPalette): Color = when {
     event.amountCents != null -> when {
         event.amountCents >= 100_00 -> Color(0xFFE62117)
         event.amountCents >= 50_00 -> Color(0xFFDD29D2)
@@ -511,8 +530,8 @@ fun eventColor(event: PaidEvent): Color = when {
         2 -> Color(0xFF2ADDC8)
         else -> Color(0xFF59AEEA)
     }
-    event.type == "XPOST" -> Color(0xFFDEDEDE)
-    else -> Color(0xFFFFC531)
+    event.type == "XPOST" -> palette.xpost
+    else -> palette.spotlight
 }
 
 @Composable
@@ -523,7 +542,8 @@ fun EventCard(
     onUrl: ((String) -> Unit)? = null,
     onPlayTts: ((String) -> Unit)? = null,
 ) {
-    val color = eventColor(event)
+    val palette = LocalChatPalette.current
+    val color = eventColor(event, palette)
     Column(
         Modifier
             .fillMaxWidth()
@@ -538,7 +558,7 @@ fun EventCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(if (event.type == "DONATION") Icons.Filled.Star else Icons.Filled.Tv, null, tint = color, modifier = Modifier.size(16.dp))
-            Text(event.title, color = ChatColors.Bright, fontSize = ctx.fontSize, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(event.title, color = palette.bright, fontSize = ctx.fontSize, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             val audio = event.audioUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
             if (audio != null && onPlayTts != null) {
                 val playing = ctx.playingTtsUrl == audio
@@ -551,7 +571,7 @@ fun EventCard(
                 ) {
                     Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (playing) "Stop TTS" else "Play TTS", tint = color, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (playing) "Stop" else "TTS", color = ChatColors.Bright, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(if (playing) "Stop" else "TTS", color = palette.bright, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -560,7 +580,7 @@ fun EventCard(
         }
         val body = listOfNotNull(event.subtitle, event.message).joinToString("\n")
         if (body.isNotBlank()) {
-            Text(body, color = ChatColors.Text, fontSize = ctx.fontSize, modifier = Modifier.padding(8.dp))
+            Text(body, color = palette.text, fontSize = ctx.fontSize, modifier = Modifier.padding(8.dp))
         }
         val url = event.url
         if (url != null && onUrl != null) {
@@ -568,8 +588,8 @@ fun EventCard(
                 Modifier.clickable(role = Role.Button) { onUrl(url) }.heightIn(min = 40.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (event.type.startsWith("VESTABOARD")) "Open the Vestaboard" else "Open the post", color = ChatColors.Link, fontSize = ctx.fontSize)
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = ChatColors.Link, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                Text(if (event.type.startsWith("VESTABOARD")) "Open the Vestaboard" else "Open the post", color = palette.link, fontSize = ctx.fontSize)
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = palette.link, modifier = Modifier.padding(start = 4.dp).size(14.dp))
             }
         }
     }

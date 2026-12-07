@@ -110,6 +110,7 @@ import io.github.jordanwoodson.tinyscreen.stream.LatestVod
 import io.github.jordanwoodson.tinyscreen.stream.LinkParser
 import io.github.jordanwoodson.tinyscreen.stream.Times
 import io.github.jordanwoodson.tinyscreen.stream.TopEmbed
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalBadgePalette
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
@@ -134,19 +135,25 @@ fun platformIcon(platform: String): Int? = when (Embed.basePlatform(platform)) {
 
 @Composable
 fun Badge(text: String, tone: BadgeTone, icon: Int? = null) {
+    val palette = LocalBadgePalette.current
+    val colors = when (tone) {
+        BadgeTone.Danger -> palette.danger
+        BadgeTone.Neutral -> palette.neutral
+        BadgeTone.Primary -> palette.primary
+    }
     Row(
         Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(tone.bg)
-            .border(BorderStroke(1.dp, tone.border), RoundedCornerShape(6.dp))
+            .background(colors.bg)
+            .border(BorderStroke(1.dp, colors.border), RoundedCornerShape(6.dp))
             .padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(painterResource(icon), null, tint = tone.fg, modifier = Modifier.size(12.dp))
+            Icon(painterResource(icon), null, tint = colors.fg, modifier = Modifier.size(12.dp))
             Spacer(Modifier.width(4.dp))
         }
-        Text(text, color = tone.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = colors.fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

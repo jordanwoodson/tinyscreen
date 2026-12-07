@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
 import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.get
 import io.github.jordanwoodson.tinyscreen.stream.resolvers.string
@@ -120,7 +121,7 @@ fun InlineYouTubePreview(videoId: String, onClick: () -> Unit, modifier: Modifie
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(info.title, color = ChatColors.Bright, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(info.title, color = LocalChatPalette.current.bright, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 info.author?.let {
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

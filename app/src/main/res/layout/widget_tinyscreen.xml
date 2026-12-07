@@ -15,7 +15,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="@string/widget_offline"
-        android:textColor="#4FA3FF"
+        android:textColor="@color/widget_status"
         android:textSize="11sp"
         android:textStyle="bold" />
 
@@ -27,7 +27,7 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:text="@string/widget_default_title"
-        android:textColor="#E4E2E6"
+        android:textColor="@color/widget_title"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -39,7 +39,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="@string/widget_default_detail"
-        android:textColor="#C4C6CF"
+        android:textColor="@color/widget_detail"
         android:textSize="11sp" />
 
 </LinearLayout>

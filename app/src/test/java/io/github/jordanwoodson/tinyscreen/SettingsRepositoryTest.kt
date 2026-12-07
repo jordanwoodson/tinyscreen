@@ -7,9 +7,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.AppTheme
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
+import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
+import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
 import io.github.jordanwoodson.tinyscreen.settings.settingsCorruptionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -57,7 +60,10 @@ class SettingsRepositoryTest {
 
     /** Every setting changed from its default. */
     private val custom = AppSettings(
-        dynamicColor = false,
+        theme = AppTheme.Nord,
+        themeMode = ThemeMode.Scheduled,
+        darkStartMinutes = 21 * 60 + 30,
+        darkEndMinutes = 6 * 60 + 15,
         pureBlack = true,
         chatOnLeft = true,
         chatWidthFraction = 0.5f,
@@ -183,6 +189,55 @@ class SettingsRepositoryTest {
         val read = withTimeout(10_000) { SettingsRepository(store, scope).settings.first { it != AppSettings() } }
         assertEquals("720", read.qualityWifi)
         assertEquals("720", read.qualityMobile)
+    }
+
+    @Test
+    fun legacyDynamicColorFalseMigratesToDggTheme() = runBlocking {
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        store.edit { it[booleanPreferencesKey("dynamic_color")] = false }
+
+        val repo = SettingsRepository(store, scope)
+        assertEquals(AppTheme.Dgg, repo.current().theme)
+        assertEquals(ThemeMode.Dark, repo.current().themeMode)
+
+        repo.update { it.copy(theme = AppTheme.Warm) }
+        val keys = store.data.first().asMap().keys.map { it.name }.toSet()
+        assertFalse("dynamic_color" in keys)
+        assertTrue("theme" in keys)
+        assertEquals(AppTheme.Warm, repo.current().theme)
+    }
+
+    @Test
+    fun themeScheduleHandlesOvernightAndDaytimeWindows() {
+        // Overnight: 20:00 -> 07:00
+        assertTrue(ThemeSchedule.isDarkAt(20 * 60, 20 * 60, 7 * 60))
+        assertTrue(ThemeSchedule.isDarkAt(23 * 60 + 59, 20 * 60, 7 * 60))
+        assertTrue(ThemeSchedule.isDarkAt(0, 20 * 60, 7 * 60))
+        assertTrue(ThemeSchedule.isDarkAt(6 * 60 + 59, 20 * 60, 7 * 60))
+        assertFalse(ThemeSchedule.isDarkAt(7 * 60, 20 * 60, 7 * 60))
+        assertFalse(ThemeSchedule.isDarkAt(12 * 60, 20 * 60, 7 * 60))
+        assertFalse(ThemeSchedule.isDarkAt(19 * 60 + 59, 20 * 60, 7 * 60))
+
+        // Daytime range: 09:00 -> 17:00
+        assertFalse(ThemeSchedule.isDarkAt(8 * 60 + 59, 9 * 60, 17 * 60))
+        assertTrue(ThemeSchedule.isDarkAt(9 * 60, 9 * 60, 17 * 60))
+        assertTrue(ThemeSchedule.isDarkAt(16 * 60 + 59, 9 * 60, 17 * 60))
+        assertFalse(ThemeSchedule.isDarkAt(17 * 60, 9 * 60, 17 * 60))
+
+        // Equal start and end means empty dark window
+        assertFalse(ThemeSchedule.isDarkAt(12 * 60, 12 * 60, 12 * 60))
+
+        // Millis until next boundary: 19:59:30 -> 20:00:00 is 30_000ms
+        assertEquals(
+            30_000L,
+            ThemeSchedule.millisUntilNextBoundary(19 * 60 + 59, 30, 0, 20 * 60, 7 * 60),
+        )
+        // 23:00:00 -> 07:00:00 next morning is 8 hours
+        assertEquals(
+            8L * 3600_000L,
+            ThemeSchedule.millisUntilNextBoundary(23 * 60, 0, 0, 20 * 60, 7 * 60),
+        )
     }
 
     @Test

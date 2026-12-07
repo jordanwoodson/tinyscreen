@@ -194,7 +194,13 @@ class PlatformChatTest {
     fun buildsPopoutAndSignInUrls() {
         assertEquals("https://kick.com/popout/anythingelse/chat", ChatUrls.kick("AnythingElse"))
         assertEquals("https://www.twitch.tv/popout/xqc/chat?darkpopout", ChatUrls.twitch("xqc"))
+        assertEquals("https://www.twitch.tv/popout/xqc/chat", ChatUrls.twitch("xqc", dark = false))
         assertEquals("https://www.youtube.com/live_chat?is_popout=1&dark_theme=1&v=fgASZeqF_cQ", ChatUrls.youtube("fgASZeqF_cQ"))
+        assertEquals("https://www.youtube.com/live_chat?is_popout=1&dark_theme=0&v=fgASZeqF_cQ", ChatUrls.youtube("fgASZeqF_cQ", dark = false))
+        assertEquals(
+            "https://www.youtube.com/live_chat?is_popout=1&dark_theme=0&v=fgASZeqF_cQ",
+            ChatUrls.withTheme("https://www.youtube.com/live_chat?is_popout=1&dark_theme=1&v=fgASZeqF_cQ", dark = false),
+        )
         assertEquals("https://rumble.com/chat/popup/359281535", ChatUrls.rumble("359281535"))
         assertEquals("https://kick.com/login", ChatUrls.signIn("kick"))
         assertTrue(ChatUrls.signIn("youtube")!!.startsWith("https://accounts.google.com/"))

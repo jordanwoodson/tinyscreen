@@ -25,6 +25,8 @@ import io.github.jordanwoodson.tinyscreen.TinyscreenApp
 import io.github.jordanwoodson.tinyscreen.player.ContinueWatching
 import io.github.jordanwoodson.tinyscreen.player.PlaybackService
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.SettingsScreen
 import io.github.jordanwoodson.tinyscreen.ui.theme.TinyscreenTheme
@@ -65,7 +67,7 @@ class ScreenshotTest(private val display: Display) {
             shadowOf(panel).setRealWidth(1080)
         }
         shadowOf(app).declareComponentUnbindable(ComponentName(app, PlaybackService::class.java))
-        runBlocking { app.graph.settings.update { it.copy(dynamicColor = false, nativePlayer = false) } }
+        runBlocking { app.graph.settings.update { it.copy(theme = AppTheme.Dgg, nativePlayer = false) } }
         val history = ContinueWatching(app)
         history.record(Embed("youtube", "discussion"), "Studio discussion", 987_000, ended = false)
         history.record(Embed("twitch-vod", "1024"), "Weekend chess", 248_000, ended = false)
@@ -74,6 +76,22 @@ class ScreenshotTest(private val display: Display) {
             waitFor("The replay is up in Latest VOD.")
             waitFor("The afternoon stream")
             capture("start")
+
+            if (display == Display.Phone || display == Display.Unfolded) {
+                runBlocking { app.graph.settings.update { it.copy(themeMode = ThemeMode.Light) } }
+                compose.waitForIdle()
+                capture("start-light")
+                if (display == Display.Phone) {
+                    runBlocking { app.graph.settings.update { it.copy(theme = AppTheme.Warm, themeMode = ThemeMode.Light) } }
+                    compose.waitForIdle()
+                    capture("start-warm-light")
+                    runBlocking { app.graph.settings.update { it.copy(theme = AppTheme.Nord, themeMode = ThemeMode.Dark) } }
+                    compose.waitForIdle()
+                    capture("start-nord-dark")
+                }
+                runBlocking { app.graph.settings.update { it.copy(theme = AppTheme.Dgg, themeMode = ThemeMode.Dark) } }
+                compose.waitForIdle()
+            }
 
             if (display == Display.Unfolded) {
                 val divider = compose.onAllNodes(hasContentDescription("Chat width"))
@@ -118,9 +136,9 @@ class ScreenshotTest(private val display: Display) {
             // Exercise both real Settings layouts with a stable footer and local preferences.
             scenario.onActivity { activity ->
                 activity.setContent {
-                    TinyscreenTheme(dynamicColor = false) {
+                    TinyscreenTheme(theme = AppTheme.Dgg, themeMode = ThemeMode.Dark) {
                         SettingsScreen(
-                            settings = AppSettings(dynamicColor = false), metered = false, nick = null,
+                            settings = AppSettings(theme = AppTheme.Dgg, themeMode = ThemeMode.Dark), metered = false, nick = null,
                             onChange = {}, onLogin = {}, onSwitchAccount = {}, onLogout = {},
                             onClearPlatformLogins = {}, onBack = {}, appLabel = "Tinyscreen",
                         )
@@ -129,6 +147,11 @@ class ScreenshotTest(private val display: Display) {
             }
             waitFor("Search settings")
             capture("settings")
+            if (display == Display.Phone || display == Display.Unfolded) {
+                click("Layout and appearance")
+                waitFor("Theme mode")
+                capture("settings-look")
+            }
             if (display == Display.Cover) {
                 shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
                 shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
@@ -136,6 +159,23 @@ class ScreenshotTest(private val display: Display) {
                 click("Whisper notifications")
                 waitFor("Allow notifications?")
                 capture("notification-permission")
+            }
+            if (display == Display.Phone || display == Display.Unfolded) {
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        TinyscreenTheme(theme = AppTheme.Dgg, themeMode = ThemeMode.Light) {
+                            SettingsScreen(
+                                settings = AppSettings(theme = AppTheme.Dgg, themeMode = ThemeMode.Light), metered = false, nick = null,
+                                onChange = {}, onLogin = {}, onSwitchAccount = {}, onLogout = {},
+                                onClearPlatformLogins = {}, onBack = {}, appLabel = "Tinyscreen",
+                            )
+                        }
+                    }
+                }
+                waitFor("Search settings")
+                click("Layout and appearance")
+                waitFor("Theme mode")
+                capture("settings-look-light")
             }
         }
     }

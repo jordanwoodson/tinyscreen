@@ -67,3 +67,18 @@
   changed: embed_unfolded.png
   changed: notification-permission_cover.png
 
+2026-12-07T17:56Z  Antigravity (fdb0ef9)
+  why: Add theme palettes, light/dark/auto/scheduled day-night modes, and theme picker in Layout and appearance settings
+  changed: settings_cover.png
+  changed: settings_phone-dark.png
+  changed: settings_phone.png
+  changed: settings_unfolded.png
+  added: settings-look-light_phone.png
+  added: settings-look-light_unfolded.png
+  added: settings-look_phone.png
+  added: settings-look_unfolded.png
+  added: start-light_phone.png
+  added: start-light_unfolded.png
+  added: start-nord-dark_phone.png
+  added: start-warm-light_phone.png
+

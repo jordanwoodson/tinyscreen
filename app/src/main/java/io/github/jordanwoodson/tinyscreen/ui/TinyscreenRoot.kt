@@ -70,6 +70,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.jordanwoodson.tinyscreen.HostActions
 import io.github.jordanwoodson.tinyscreen.MainActivity
@@ -113,6 +115,7 @@ import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.player.VideoPlayer
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import io.github.jordanwoodson.tinyscreen.ui.theme.TinyscreenTheme
 import io.github.jordanwoodson.tinyscreen.web.WebEmbedHolder
 import io.github.jordanwoodson.tinyscreen.web.WebEmbedPlayer
@@ -136,7 +139,7 @@ private class LastOverlay {
 fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
     val graph = (activity.application as TinyscreenApp).graph
     val settings by graph.settings.settings.collectAsState()
-    TinyscreenTheme(dynamicColor = settings.dynamicColor, pureBlack = settings.pureBlack) {
+    TinyscreenTheme(settings = settings) {
         val vm: BigscreenViewModel = viewModel()
         val webEmbed: WebEmbedHolder = viewModel()
         val platformChat: PlatformChatViewModel = viewModel()
@@ -545,6 +548,16 @@ private fun MainScreen(
         onLogout = onLogout,
     )
 
+    val isDark = LocalIsDarkTheme.current
+    val topIsVideo = !overlayOpen && !inPip && !fullscreen && !(layout == ScreenLayout.Portrait && chatOnly) && !drawer.isOpen
+    val lightStatusBar = !isDark && !topIsVideo && !fullscreen && !inPip
+    val lightNavBar = !isDark && !fullscreen && !inPip
+    SideEffect {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        controller.isAppearanceLightStatusBars = lightStatusBar
+        controller.isAppearanceLightNavigationBars = lightNavBar
+    }
+
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = drawer.isOpen,
@@ -728,9 +741,14 @@ private fun PortraitLayout(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
     ) {
-        // The video sits right under the status bar, on black like the player itself. The
-        // cover screen's camera is counted too, should it reach below the bar.
-        Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
+        // The video sits right under the status bar, on black like the player itself. In chat-only
+        // mode the chat bar takes the top edge, so the inset strip matches the theme surface.
+        Spacer(
+            Modifier
+                .fillMaxWidth()
+                .background(if (chatOnly) MaterialTheme.colorScheme.surfaceContainerLow else Color.Black)
+                .windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)),
+        )
         Layout(
             content = {
                 Box(Modifier.layoutId(PortraitPart.Stream)) {

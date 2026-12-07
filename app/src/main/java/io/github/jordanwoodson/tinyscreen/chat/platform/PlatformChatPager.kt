@@ -101,6 +101,7 @@ import io.github.jordanwoodson.tinyscreen.stream.Times
 import io.github.jordanwoodson.tinyscreen.ui.BigscreenViewModel
 import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import io.github.jordanwoodson.tinyscreen.ui.platformIcon
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,8 +182,9 @@ fun PlatformChatPager(
         }
         Times.parse(match?.streamStartTime)?.toEpochMilli()
     }
+    val isDark = LocalIsDarkTheme.current
     val options = ChatTabOptions(hidden = settings.hiddenChatPlatforms, otherStreams = settings.otherStreamChatTab)
-    val computed = remember(info, content, found, options, vodStartMs) { PlatformChats.tabs(info, content, found, options, vodStartMs) }
+    val computed = remember(info, content, found, options, vodStartMs, isDark) { PlatformChats.tabs(info, content, found, options, vodStartMs, dark = isDark) }
     val tabs = computed.tabs
     val currentTabs by rememberUpdatedState(tabs)
     LaunchedEffect(computed.lookups) { model.lookUp(computed.lookups) }
@@ -287,7 +289,7 @@ private fun PlatformChatPage(tab: ChatTab.Platform, model: PlatformChatViewModel
     val signedIn by produceState<Boolean?>(initialValue = null, signIn, tab.platform) {
         value = withContext(Dispatchers.IO) { signedIn(tab.platform) }
     }
-    Column(Modifier.fillMaxSize().background(Color.Black).onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLowest).onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
         if (signedIn == false && tab.platform == "youtube" && !model.youTubeHintDismissed) {
             YouTubeAppHint(tab, onOpenUrl, onDismiss = { model.youTubeHintDismissed = true })
         }

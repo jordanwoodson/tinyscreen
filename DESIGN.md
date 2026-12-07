@@ -8,14 +8,17 @@ Unofficial native Android client for `destiny.gg/bigscreen` (live stream, embeds
 
 ## Signature
 
-A dark, high-contrast video-first canvas paired with dense, IRC-heritage DGG chat where every layout transition (portrait, landscape, unfolded side-by-side/stacked, tabletop, PiP, overlays) moves the same live video and chat slots seamlessly without reloading.
+A dark-first, high-contrast video-first canvas paired with dense, IRC-heritage DGG chat where every layout transition (portrait, landscape, unfolded side-by-side/stacked, tabletop, PiP, overlays) moves the same live video and chat slots seamlessly without reloading. Supports Dark (default), Light, Auto (system) and Scheduled day/night modes across curated light/dark colour palettes.
 
 ## Tokens
 
-Defined in code at: `ui/theme/Theme.kt` (`DggDark`, `TinyscreenTheme`) and `chat/ui/ChatLineView.kt` (`ChatColors`), `ui/StreamPanel.kt` (`BadgeTone`).
+Defined in code at: `ui/theme/Theme.kt` (`TinyscreenTheme`, `colorSchemeFor`, `LocalChatPalette`, `LocalBadgePalette`, `LocalIsDarkTheme`), `chat/ui/ChatLineView.kt`, and `ui/StreamPanel.kt` (`BadgeTone`).
+
+Theme modes: `Dark` (default), `Light`, `Auto (system)`, `Scheduled` (default dark 20:00–07:00), plus `Pure black` OLED override whenever dark is active.
+Palettes (each with dark + light schemes): `Material You` (Dynamic), `DGG Classic`, `Nord`, `Warm`, `Rose`, `Emerald`, `High contrast`.
 
 ```yaml
-colors:
+colors_dark_dgg:
   background: "#111111"        # default app backdrop (pureBlack: "#000000")
   surface: "#151618"           # elevated sheets and bars
   surfaceContainerLowest: "#0B0B0C"  # chat stream backdrop
@@ -23,7 +26,7 @@ colors:
   surfaceContainer: "#1B1C1F"        # cards, pinned strip, polls, own message bg
   surfaceContainerHigh: "#232427"    # input pill, chips, buttons
   surfaceContainerHighest: "#2D2E32" # selected pills, dividers, progress tracks
-  primary: "#4FA3FF"           # DGG blue accent (dynamicColor overrides on Android 12+)
+  primary: "#4FA3FF"           # DGG blue accent
   secondary: "#FFC531"         # gold highlight / spotlight / sub-only lock
   tertiary: "#53FC18"          # Kick green accent
   chatText: "#B9B9B9"          # body messages
@@ -33,6 +36,21 @@ colors:
   chatHighlightBg: "#06263E"   # mentioned/highlighted row backdrop
   liveRed: "#E53935"           # LIVE chip & active badge tone
   error: "#FF8A80"             # chat errors & destructive actions
+colors_light_dgg:
+  background: "#F5F6F8"
+  surfaceContainerLowest: "#FFFFFF"  # chat stream backdrop
+  surfaceContainerLow: "#F0F2F6"     # stream details, strips, input bar
+  surfaceContainer: "#E9ECF2"        # cards, pinned strip, polls, own message bg
+  surfaceContainerHigh: "#E1E5ED"    # input pill, chips, buttons
+  surfaceContainerHighest: "#D7DCE6" # selected pills, dividers, progress tracks
+  primary: "#0B61B8"
+  secondary: "#8C6200"
+  chatText: "#262A30"
+  chatBright: "#0E1116"
+  chatLink: "#006BC2"
+  chatGreen: "#356E0C"
+  chatHighlightBg: "#D4EBFF"
+  error: "#BA1A1A"
 typography:
   chatMessage: { fontSize: "13.5sp * scale", lineHeight: 1.43 }
   streamTitle: { style: "Material3 titleSmall" }

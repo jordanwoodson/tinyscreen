@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Upload
@@ -75,7 +77,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,8 +99,13 @@ import androidx.core.content.ContextCompat
 import io.github.jordanwoodson.tinyscreen.BuildConfig
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatChoices
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.AppTheme
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.settings.Quality
+import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
+import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
+import io.github.jordanwoodson.tinyscreen.ui.theme.themeSwatchFor
+import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -116,6 +125,7 @@ fun SettingsScreen(
     appLabel: String = "Tinyscreen ${BuildConfig.VERSION_NAME}",
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
+    var editingScheduleTime by remember { mutableStateOf<String?>(null) }
     var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -371,14 +381,63 @@ fun SettingsScreen(
             if (v) enableNotification { it.copy(notifyStreamLive = true) } else onChange { it.copy(notifyStreamLive = false) }
         }
 
+        val isDark = LocalIsDarkTheme.current
+        entry(SettingsPage.Look, "Theme mode dark light auto system day night scheduled appearance") {
+            val modeSubtitle = if (settings.themeMode == ThemeMode.Scheduled) {
+                "Dark from ${formatScheduleTime(context, settings.darkStartMinutes)} to ${formatScheduleTime(context, settings.darkEndMinutes)}"
+            } else {
+                settings.themeMode.summary
+            }
+            ChoiceRow(
+                "Theme mode",
+                modeSubtitle,
+                ThemeMode.entries.map { it.label },
+                settings.themeMode.label,
+            ) { label ->
+                onChange { s -> s.copy(themeMode = ThemeMode.entries.first { it.label == label }) }
+            }
+        }
+        if (settings.themeMode == ThemeMode.Scheduled) {
+            entry(SettingsPage.Look, "Dark starts schedule night time sunset") {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Schedule, null) },
+                    headlineContent = { Text("Dark starts") },
+                    supportingContent = { Text(formatScheduleTime(context, settings.darkStartMinutes)) },
+                    modifier = Modifier.clickable(role = Role.Button) { editingScheduleTime = "start" },
+                )
+            }
+            entry(SettingsPage.Look, "Dark ends schedule day morning time sunrise") {
+                ListItem(
+                    leadingContent = { Icon(Icons.Filled.Schedule, null) },
+                    headlineContent = { Text("Dark ends") },
+                    supportingContent = { Text(formatScheduleTime(context, settings.darkEndMinutes)) },
+                    modifier = Modifier.clickable(role = Role.Button) { editingScheduleTime = "end" },
+                )
+            }
+        }
+        entry(
+            SettingsPage.Look,
+            "Colour theme palette colors Material You dynamic wallpaper DGG Classic Nord Warm Sepia Rose Emerald High contrast",
+        ) {
+            ThemePaletteRow(
+                selected = settings.theme,
+                darkTheme = isDark,
+                pureBlack = settings.pureBlack,
+                onSelect = { chosen -> onChange { it.copy(theme = chosen) } },
+            )
+        }
+        toggle(
+            SettingsPage.Look,
+            "Pure black",
+            if (isDark) "For OLED screens" else "For OLED screens (applies when dark mode is active)",
+            settings.pureBlack,
+        ) { v -> onChange { it.copy(pureBlack = v) } }
         toggle(SettingsPage.Look, "Chat on the left", "Landscape and unfolded layouts, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
         toggle(SettingsPage.Look, "Show chat in landscape", null, settings.landscapeChatVisible) { v -> onChange { it.copy(landscapeChatVisible = v) } }
         toggle(SettingsPage.Look, "Chat beside the video when unfolded", "Foldable inner screens and tablets. Off puts chat under a full-width video", settings.unfoldedChatBeside) { v ->
             onChange { it.copy(unfoldedChatBeside = v) }
         }
         toggle(SettingsPage.Look, "Show top embeds", "The list of streams chat is watching", settings.showTopEmbeds) { v -> onChange { it.copy(showTopEmbeds = v) } }
-        toggle(SettingsPage.Look, "Material You colours", "Use your wallpaper colours", settings.dynamicColor) { v -> onChange { it.copy(dynamicColor = v) } }
-        toggle(SettingsPage.Look, "Pure black", "For OLED screens", settings.pureBlack) { v -> onChange { it.copy(pureBlack = v) } }
     }
 
     // With the room for it (unfolded, a tablet) the pages are listed beside the one that's open
@@ -564,6 +623,27 @@ fun SettingsScreen(
             onChange { it.copy(taggedUsers = tags) }
         }
     }
+
+    when (editingScheduleTime) {
+        "start" -> ScheduleTimeDialog(
+            title = "Dark starts",
+            initialMinutes = settings.darkStartMinutes,
+            onDismiss = { editingScheduleTime = null },
+            onSave = { mins ->
+                editingScheduleTime = null
+                onChange { it.copy(darkStartMinutes = mins) }
+            },
+        )
+        "end" -> ScheduleTimeDialog(
+            title = "Dark ends",
+            initialMinutes = settings.darkEndMinutes,
+            onDismiss = { editingScheduleTime = null },
+            onSave = { mins ->
+                editingScheduleTime = null
+                onChange { it.copy(darkEndMinutes = mins) }
+            },
+        )
+    }
 }
 
 /** The pages Settings is split into, in the order the first page lists them. */
@@ -573,7 +653,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
     Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),
     Notifications("Notifications", "Whispers and mentions while the app is in the background", Icons.Filled.Notifications),
-    Look("Layout and appearance", "Landscape and unfolded chat, top embeds, colours", Icons.Filled.Palette),
+    Look("Layout and appearance", "Theme, auto day/night, colours, landscape and unfolded chat", Icons.Filled.Palette),
 }
 
 /** One setting: the page it lives on, the [words] search looks through, and its row. */
@@ -638,6 +718,120 @@ private fun QualityRow(title: String, subtitle: String, value: String, onSelect:
     ChoiceRow(title, subtitle, choices.map(Quality::label), Quality.label(current)) { label ->
         onSelect(choices.first { Quality.label(it) == label })
     }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ThemePaletteRow(
+    selected: AppTheme,
+    darkTheme: Boolean,
+    pureBlack: Boolean,
+    onSelect: (AppTheme) -> Unit,
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    ListItem(
+        headlineContent = { Text("Colour theme") },
+        supportingContent = {
+            Column {
+                Text(selected.summary)
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
+                    AppTheme.entries.forEach { palette ->
+                        val chosen = palette == selected
+                        val swatch = remember(palette, darkTheme, pureBlack, context) {
+                            themeSwatchFor(palette, darkTheme, pureBlack, context)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .border(
+                                    width = if (chosen) 1.5.dp else 1.dp,
+                                    color = if (chosen) scheme.primary else scheme.outlineVariant,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .selectable(selected = chosen, role = Role.RadioButton) { onSelect(palette) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, scheme.outlineVariant, CircleShape),
+                            ) {
+                                Row(Modifier.fillMaxSize()) {
+                                    Box(Modifier.weight(1f).fillMaxHeight().background(swatch.background))
+                                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                                        Box(Modifier.weight(1f).fillMaxWidth().background(swatch.primary))
+                                        Box(Modifier.weight(1f).fillMaxWidth().background(swatch.secondary))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                palette.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (chosen) scheme.onPrimaryContainer else scheme.onSurface,
+                                maxLines = 1,
+                            )
+                            if (chosen) {
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Filled.Check,
+                                    null,
+                                    tint = scheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleTimeDialog(
+    title: String,
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val state = rememberTimePickerState(
+        initialHour = (initialMinutes / 60).coerceIn(0, 23),
+        initialMinute = (initialMinutes % 60).coerceIn(0, 59),
+        is24Hour = android.text.format.DateFormat.is24HourFormat(context),
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TimePicker(state = state)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(state.hour * 60 + state.minute) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun formatScheduleTime(context: android.content.Context, minutes: Int): String {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, (minutes / 60).coerceIn(0, 23))
+        set(Calendar.MINUTE, (minutes % 60).coerceIn(0, 59))
+    }
+    return android.text.format.DateFormat.getTimeFormat(context).format(cal.time)
 }
 
 @Composable

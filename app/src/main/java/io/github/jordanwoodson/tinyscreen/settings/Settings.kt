@@ -35,6 +35,70 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
 )
 
 @Serializable
+enum class ThemeMode(val label: String, val summary: String) {
+    Dark("Dark", "Always dark"),
+    Light("Light", "Always light"),
+    System("Auto (system)", "Follows your device day/night setting"),
+    Scheduled("Scheduled", "Dark during the hours you pick"),
+}
+
+@Serializable
+enum class AppTheme(val label: String, val summary: String) {
+    Dynamic("Material You", "Uses your wallpaper colours"),
+    Dgg("DGG Classic", "Destiny.gg blue & gold"),
+    Nord("Nord", "Arctic slate & frost blue"),
+    Warm("Warm", "Espresso, parchment & amber"),
+    Rose("Rose", "Plum, blush & rose quartz"),
+    Emerald("Emerald", "Deep pine & forest green"),
+    HighContrast("High contrast", "Maximum legibility"),
+}
+
+/** Clock math for [ThemeMode.Scheduled] day/night transitions. */
+object ThemeSchedule {
+    const val MINUTES_PER_DAY = 24 * 60
+    const val DEFAULT_DARK_START = 20 * 60 // 20:00
+    const val DEFAULT_DARK_END = 7 * 60 // 07:00
+
+    fun normalizeMinutes(minutes: Int): Int {
+        val m = minutes % MINUTES_PER_DAY
+        return if (m < 0) m + MINUTES_PER_DAY else m
+    }
+
+    /** True when [nowMinutes] (0..1439) falls inside the dark window `[startMinutes, endMinutes)`. */
+    fun isDarkAt(nowMinutes: Int, startMinutes: Int, endMinutes: Int): Boolean {
+        val now = normalizeMinutes(nowMinutes)
+        val start = normalizeMinutes(startMinutes)
+        val end = normalizeMinutes(endMinutes)
+        return when {
+            start == end -> false
+            start < end -> now in start until end
+            else -> now >= start || now < end
+        }
+    }
+
+    /** Milliseconds from `(nowMinutes, nowSecond, nowMilli)` until the next start/end boundary. */
+    fun millisUntilNextBoundary(
+        nowMinutes: Int,
+        nowSecond: Int,
+        nowMilli: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+    ): Long {
+        val start = normalizeMinutes(startMinutes)
+        val end = normalizeMinutes(endMinutes)
+        if (start == end) return 60_000L
+        val nowMs = (normalizeMinutes(nowMinutes) * 60L + nowSecond.coerceIn(0, 59)) * 1_000L + nowMilli.coerceIn(0, 999)
+        val dayMs = MINUTES_PER_DAY * 60_000L
+        fun deltaTo(targetMinutes: Int): Long {
+            val targetMs = targetMinutes * 60_000L
+            val diff = targetMs - nowMs
+            return if (diff > 0L) diff else diff + dayMs
+        }
+        return minOf(deltaTo(start), deltaTo(end))
+    }
+}
+
+@Serializable
 enum class PlatformPreference(val label: String) {
     Auto("Automatic"),
     Kick("Kick"),
@@ -65,7 +129,12 @@ object Quality {
 @Serializable
 data class AppSettings(
     // Appearance
-    val dynamicColor: Boolean = true,
+    val theme: AppTheme = AppTheme.Dynamic,
+    val themeMode: ThemeMode = ThemeMode.Dark,
+    /** Minutes since midnight when Scheduled dark mode turns on (default 20:00). */
+    val darkStartMinutes: Int = ThemeSchedule.DEFAULT_DARK_START,
+    /** Minutes since midnight when Scheduled dark mode turns off (default 07:00). */
+    val darkEndMinutes: Int = ThemeSchedule.DEFAULT_DARK_END,
     val pureBlack: Boolean = false,
     // Layout
     val chatOnLeft: Boolean = false,
@@ -147,7 +216,11 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
     constructor(context: Context, scope: CoroutineScope) : this(context.dataStore, scope)
 
     private object Keys {
-        val dynamicColor = booleanPreferencesKey("dynamic_color")
+        val legacyDynamicColor = booleanPreferencesKey("dynamic_color")
+        val theme = stringPreferencesKey("theme")
+        val themeMode = stringPreferencesKey("theme_mode")
+        val darkStartMinutes = intPreferencesKey("dark_start_minutes")
+        val darkEndMinutes = intPreferencesKey("dark_end_minutes")
         val pureBlack = booleanPreferencesKey("pure_black")
         val chatOnLeft = booleanPreferencesKey("chat_on_left")
         val chatWidth = floatPreferencesKey("chat_width")
@@ -212,8 +285,16 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
 
     private fun Preferences.toSettings(): AppSettings {
         val d = AppSettings()
+        val resolvedTheme = this[Keys.theme]
+            ?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() }
+            ?: if (this[Keys.legacyDynamicColor] == false) AppTheme.Dgg else d.theme
         return AppSettings(
-            dynamicColor = this[Keys.dynamicColor] ?: d.dynamicColor,
+            theme = resolvedTheme,
+            themeMode = this[Keys.themeMode]
+                ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+                ?: d.themeMode,
+            darkStartMinutes = this[Keys.darkStartMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkStartMinutes,
+            darkEndMinutes = this[Keys.darkEndMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkEndMinutes,
             pureBlack = this[Keys.pureBlack] ?: d.pureBlack,
             chatOnLeft = this[Keys.chatOnLeft] ?: d.chatOnLeft,
             chatWidthFraction = this[Keys.chatWidth] ?: d.chatWidthFraction,
@@ -291,7 +372,15 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
     }
 
     private fun MutablePreferences.writeDiff(old: AppSettings, new: AppSettings) {
-        putIfChanged(Keys.dynamicColor, old.dynamicColor, new.dynamicColor)
+        if (Keys.legacyDynamicColor in this) {
+            this[Keys.theme] = new.theme.name
+            remove(Keys.legacyDynamicColor)
+        } else if (old.theme != new.theme) {
+            this[Keys.theme] = new.theme.name
+        }
+        if (old.themeMode != new.themeMode) this[Keys.themeMode] = new.themeMode.name
+        putIfChanged(Keys.darkStartMinutes, old.darkStartMinutes, new.darkStartMinutes)
+        putIfChanged(Keys.darkEndMinutes, old.darkEndMinutes, new.darkEndMinutes)
         putIfChanged(Keys.pureBlack, old.pureBlack, new.pureBlack)
         putIfChanged(Keys.chatOnLeft, old.chatOnLeft, new.chatOnLeft)
         putIfChanged(Keys.chatWidth, old.chatWidthFraction, new.chatWidthFraction)

@@ -81,6 +81,7 @@ object PlatformChats {
         found: Map<ChatLookup, ChatLookupResult>,
         options: ChatTabOptions = ChatTabOptions(),
         vodStartMs: Long? = null,
+        dark: Boolean = true,
     ): ChatTabs {
         val tabs = mutableListOf<ChatTab>(ChatTab.Dgg)
         if (vodStartMs != null) tabs += ChatTab.VodReplay(vodStartMs)
@@ -94,10 +95,10 @@ object PlatformChats {
             return result
         }
 
-        PLATFORMS.forEach { platform -> add(destinyTab(platform, info.streams[platform], ::lookUp)) }
+        PLATFORMS.forEach { platform -> add(destinyTab(platform, info.streams[platform], ::lookUp, dark)) }
         var other: String? = null
         if (options.otherStreams) {
-            otherStreamTab(content, ::lookUp)?.let { tab ->
+            otherStreamTab(content, ::lookUp, dark)?.let { tab ->
                 add(tab)
                 if (tabs.last() === tab) other = tab.key
             }
@@ -106,7 +107,12 @@ object PlatformChats {
         return ChatTabs(tabs, lookups.filterTo(mutableSetOf()) { it.platform !in options.hidden }, other)
     }
 
-    private fun destinyTab(platform: String, entry: StreamEntry?, lookUp: (ChatLookup) -> ChatLookupResult?): ChatTab.Platform? {
+    private fun destinyTab(
+        platform: String,
+        entry: StreamEntry?,
+        lookUp: (ChatLookup) -> ChatLookupResult?,
+        dark: Boolean,
+    ): ChatTab.Platform? {
         val live = entry?.live == true
         val id = entry?.id?.takeIf { it.isNotBlank() }
         // chat_url isn't used by the site and its format is unknown, so it's only a fallback
@@ -117,11 +123,11 @@ object PlatformChats {
             "kick" -> tab(ChatUrls.kick(DestinyChannels.KICK), "https://kick.com/${DestinyChannels.KICK}")
             "youtube" -> if (!live) null else when (id) {
                 null -> tab(serverChat, DestinyChannels.YOUTUBE)
-                else -> tab(ChatUrls.youtube(id), ChatUrls.youtubeWatch(id))
+                else -> tab(ChatUrls.youtube(id, dark), ChatUrls.youtubeWatch(id))
             }
             "twitch" -> if (!live) null else {
                 val channel = id?.takeIf { twitchName.matches(it) } ?: DestinyChannels.TWITCH
-                tab(ChatUrls.twitch(channel), "https://www.twitch.tv/$channel")
+                tab(ChatUrls.twitch(channel, dark), "https://www.twitch.tv/$channel")
             }
             "rumble" -> if (!live) null else when {
                 id == null -> tab(serverChat, DestinyChannels.RUMBLE)
@@ -140,7 +146,11 @@ object PlatformChats {
         }
     }
 
-    private fun otherStreamTab(content: Content, lookUp: (ChatLookup) -> ChatLookupResult?): ChatTab.Platform? {
+    private fun otherStreamTab(
+        content: Content,
+        lookUp: (ChatLookup) -> ChatLookupResult?,
+        dark: Boolean,
+    ): ChatTab.Platform? {
         val (embed, name, live) = when (content) {
             is Content.Embedded -> Triple(content.embed, content.meta?.metadata?.displayName, content.meta?.metadata?.live)
             is Content.Host -> Triple(content.embed, content.hosting.displayName, content.hosting.live)
@@ -150,11 +160,11 @@ object PlatformChats {
         val id = embed.id
         return when (embed.platform) {
             "kick" -> ChatTab.Platform("kick", name ?: id, ChatUrls.kick(id), "https://kick.com/${id.lowercase()}")
-            "twitch" -> ChatTab.Platform("twitch", name ?: id, ChatUrls.twitch(id), "https://www.twitch.tv/${id.lowercase()}")
+            "twitch" -> ChatTab.Platform("twitch", name ?: id, ChatUrls.twitch(id, dark), "https://www.twitch.tv/${id.lowercase()}")
             // Only live videos have a chat; ask YouTube unless the live socket already said so
             "youtube" -> {
                 val result = if (live == true) null else lookUp(ChatLookup("youtube", id))
-                val chat = if (live == true) ChatUrls.youtube(id) else result?.chatUrl
+                val chat = if (live == true) ChatUrls.youtube(id, dark) else result?.chatUrl?.let { ChatUrls.withTheme(it, dark) }
                 chat?.let { ChatTab.Platform("youtube", name ?: result?.channel ?: id, it, ChatUrls.youtubeWatch(id)) }
             }
             "rumble" -> {
@@ -176,11 +186,18 @@ object ChatUrls {
 
     fun kick(slug: String) = "https://kick.com/popout/${enc(slug.lowercase())}/chat"
 
-    fun youtube(videoId: String) = "https://www.youtube.com/live_chat?is_popout=1&dark_theme=1&v=${enc(videoId)}"
+    fun youtube(videoId: String, dark: Boolean = true) =
+        "https://www.youtube.com/live_chat?is_popout=1&dark_theme=${if (dark) 1 else 0}&v=${enc(videoId)}"
 
     fun youtubeWatch(videoId: String) = "https://www.youtube.com/watch?v=${enc(videoId)}"
 
-    fun twitch(channel: String) = "https://www.twitch.tv/popout/${enc(channel.lowercase())}/chat?darkpopout"
+    fun twitch(channel: String, dark: Boolean = true) =
+        "https://www.twitch.tv/popout/${enc(channel.lowercase())}/chat" + if (dark) "?darkpopout" else ""
+
+    fun withTheme(url: String, dark: Boolean): String =
+        if ("dark_theme=1" in url && !dark) url.replace("dark_theme=1", "dark_theme=0")
+        else if ("dark_theme=0" in url && dark) url.replace("dark_theme=0", "dark_theme=1")
+        else url
 
     fun rumble(numericId: String) = "https://rumble.com/chat/popup/${enc(numericId)}"
 
