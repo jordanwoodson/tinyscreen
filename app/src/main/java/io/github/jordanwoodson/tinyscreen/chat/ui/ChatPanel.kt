@@ -1,10 +1,14 @@
 package io.github.jordanwoodson.tinyscreen.chat.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,13 +108,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
+import io.github.jordanwoodson.tinyscreen.chat.ChatRow
 import io.github.jordanwoodson.tinyscreen.chat.ConnectionStatus
 import io.github.jordanwoodson.tinyscreen.chat.PaidEvent
 import io.github.jordanwoodson.tinyscreen.chat.PollState
+import io.github.jordanwoodson.tinyscreen.chat.Segment
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.LocalChatDensity
@@ -136,7 +144,87 @@ internal fun insertEmoteText(value: TextFieldValue, prefix: String): TextFieldVa
     return TextFieldValue(next, TextRange(cursor))
 }
 
-private enum class ChatQuickFilter(val label: String) {
+/**
+ * Completes the word around the caret with [completion]: the whole word is replaced, so completing
+ * inside `@Al|ice` doesn't leave the old end behind, and a space follows unless one is already there.
+ */
+internal fun applyCompletion(value: TextFieldValue, completion: String): TextFieldValue {
+    val text = value.text
+    val caret = value.selection.end.coerceIn(0, text.length)
+    val start = completionStart(text, caret)
+    var end = caret
+    while (end < text.length && !text[end].isWhitespace()) end++
+    val after = text.substring(end)
+    val space = if (after.isEmpty() || !after.first().isWhitespace()) " " else ""
+    return TextFieldValue(text.substring(0, start) + completion + space + after, TextRange(start + completion.length + 1))
+}
+
+/** Where the word being typed at [caret] starts. */
+internal fun completionStart(text: String, caret: Int): Int =
+    if (caret == 0) 0 else text.lastIndexOfAny(charArrayOf(' ', '\n'), caret - 1) + 1
+
+private fun segmentsText(segments: List<Segment>): String = segments.joinToString(" ") { s ->
+    when (s) {
+        is Segment.Text -> s.text
+        is Segment.EmoteSeg -> s.emote.prefix
+        is Segment.Link -> "${s.display} ${s.url}"
+        is Segment.HashLink -> s.text
+        is Segment.Mention -> s.text
+    }
+}
+
+/** What search looks through in a line: what it shows, with who said it and its links. */
+internal fun chatSearchText(line: ChatLine): String = when (line) {
+    is ChatLine.User -> "${line.user.nick} ${line.raw}"
+    is ChatLine.Broadcast -> listOfNotNull(line.user?.nick, segmentsText(line.segments)).joinToString(" ")
+    is ChatLine.Info -> listOfNotNull(line.text, line.linkLabel, line.link).joinToString(" ")
+    is ChatLine.Event -> listOfNotNull(line.event.user?.nick, line.event.title, line.event.subtitle, line.event.message).joinToString(" ")
+    is ChatLine.Death -> "${line.user.nick} ${line.text}"
+    is ChatLine.Combo -> line.emote.prefix
+}
+
+private fun hasLink(line: ChatLine): Boolean {
+    val segments = when (line) {
+        is ChatLine.User -> line.segments
+        is ChatLine.Broadcast -> line.segments
+        else -> return false
+    }
+    return segments.any { it is Segment.Link || it is Segment.HashLink }
+}
+
+/**
+ * The rows search and the quick filters leave. Every hit shows its author: the line that named them
+ * may not be a hit itself.
+ */
+internal fun filterChatRows(rows: List<ChatRow>, query: String, filter: ChatQuickFilter, tagged: Set<String>): List<ChatRow> {
+    val q = query.trim()
+    return rows.mapNotNull { row ->
+        val line = row.line
+        val filterMatch = when (filter) {
+            ChatQuickFilter.All -> true
+            ChatQuickFilter.Links -> hasLink(line)
+            ChatQuickFilter.Mentions -> row.mentionsMe
+            ChatQuickFilter.Staff -> line is ChatLine.User && (line.user.isPrivileged || line.user.key == "destiny")
+            ChatQuickFilter.Tagged -> line is ChatLine.User && line.user.key in tagged
+        }
+        when {
+            !filterMatch -> null
+            q.isNotEmpty() && !chatSearchText(line).contains(q, ignoreCase = true) -> null
+            row.continued -> row.copy(continued = false)
+            else -> row
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private const val NO_ANCHOR = Long.MIN_VALUE
+
+internal enum class ChatQuickFilter(val label: String) {
     All("All"),
     Links("Links"),
     Mentions("Mentions"),
@@ -194,7 +282,21 @@ fun NativeChat(
     var showUsers by rememberSaveable { mutableStateOf(false) }
     var showEmotes by rememberSaveable { mutableStateOf(false) }
     var expandedEvent by remember { mutableStateOf<PaidEvent?>(null) }
-    var messageMenu by remember(me?.key) { mutableStateOf<ChatLine.User?>(null) }
+    // Not keyed on the account: the row actions below are remembered once and must keep reaching this
+    var messageMenu by remember { mutableStateOf<ChatLine.User?>(null) }
+    // A draft belongs to the account it was typed in: signing out or switching drops it, while text
+    // typed as a guest is kept for after logging in
+    var draftAccount by remember { mutableStateOf(me?.key) }
+    LaunchedEffect(me?.key) {
+        val account = me?.key
+        if (draftAccount != null && account != draftAccount) {
+            input = TextFieldValue("")
+            historyIndex = -1
+            draftBeforeHistory = ""
+            messageMenu = null
+        }
+        draftAccount = account
+    }
 
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -225,28 +327,10 @@ fun NativeChat(
     }
 
     val tagMap = remember(settings.taggedUsers) { tagColors(settings.taggedUsers) }
+    val filtering = searchOpen || quickFilter != ChatQuickFilter.All
     val rows by remember(allRows, searchOpen, searchQuery, quickFilter, tagMap) {
         derivedStateOf {
-            if (!searchOpen && quickFilter == ChatQuickFilter.All) return@derivedStateOf allRows
-            val q = searchQuery.trim()
-            allRows.filter { row ->
-                val line = row.line
-                val filterMatch = when (quickFilter) {
-                    ChatQuickFilter.All -> true
-                    ChatQuickFilter.Links -> line is ChatLine.User && line.segments.any { it is io.github.jordanwoodson.tinyscreen.chat.Segment.Link || it is io.github.jordanwoodson.tinyscreen.chat.Segment.HashLink }
-                    ChatQuickFilter.Mentions -> row.highlighted
-                    ChatQuickFilter.Staff -> line is ChatLine.User && (line.user.isPrivileged || line.user.key == "destiny")
-                    ChatQuickFilter.Tagged -> line is ChatLine.User && line.user.key in tagMap
-                }
-                if (!filterMatch) return@filter false
-                if (q.isEmpty()) return@filter true
-                when (line) {
-                    is ChatLine.User -> line.user.nick.contains(q, ignoreCase = true) || line.raw.contains(q, ignoreCase = true)
-                    is ChatLine.Info -> line.text.contains(q, ignoreCase = true)
-                    is ChatLine.Event -> line.event.title.contains(q, ignoreCase = true) || line.event.message?.contains(q, ignoreCase = true) == true
-                    else -> false
-                }
-            }
+            if (!searchOpen && quickFilter == ChatQuickFilter.All) allRows else filterChatRows(allRows, searchQuery, quickFilter, tagMap.keys)
         }
     }
 
@@ -324,27 +408,72 @@ fun NativeChat(
     }
 
     val listState = rememberLazyListState()
-    var follow by remember { mutableStateOf(true) }
+    // Saved, with the line you were reading, so a recreated panel comes back to the same place
+    var follow by rememberSaveable { mutableStateOf(true) }
+    var anchorKey by rememberSaveable { mutableLongStateOf(NO_ANCHOR) }
+    var anchorOffset by rememberSaveable { mutableIntStateOf(0) }
+    // Set from the start and while search is open: the live list goes back to the saved line before
+    // anything else moves it or changes whether it follows
+    var restorePending by remember { mutableStateOf(true) }
+    val frozen by rememberUpdatedState(filtering || restorePending)
+    val searching by rememberUpdatedState(filtering)
+    // Search results stay on their newest hit while you're there, like the live chat does
+    var resultsAtBottom by remember { mutableStateOf(true) }
     val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 } }
     // Rows newer than this arrived after the reader scrolled away from the bottom
-    var seenKey by remember { mutableLongStateOf(Long.MAX_VALUE) }
+    var seenKey by rememberSaveable { mutableLongStateOf(Long.MAX_VALUE) }
     LaunchedEffect(listState) {
-        snapshotFlow { atBottom to listState.isScrollInProgress }.collect { (bottom, scrolling) ->
+        snapshotFlow { Triple(atBottom, listState.isScrollInProgress, frozen) }.collect { (bottom, scrolling, paused) ->
+            // Scrolling search results says nothing about following the live chat
+            if (paused) {
+                if (searching) {
+                    if (scrolling) resultsAtBottom = bottom
+                    if (bottom) resultsAtBottom = true
+                }
+                return@collect
+            }
             val wasFollowing = follow
             if (scrolling) follow = bottom
             if (bottom) follow = true
             if (wasFollowing && !follow) seenKey = rows.firstOrNull()?.key ?: Long.MAX_VALUE
         }
     }
-    // While scrolled up chat stops trimming, so what you're reading stays put
-    LaunchedEffect(follow) { chat.setPinned(follow) }
-    DisposableEffect(Unit) { onDispose { chat.setPinned(true) } }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            if (frozen) null else listState.layoutInfo.visibleItemsInfo.firstOrNull()?.let { (it.key as? Long ?: NO_ANCHOR) to listState.firstVisibleItemScrollOffset }
+        }.collect { anchor -> if (anchor != null) { anchorKey = anchor.first; anchorOffset = anchor.second } }
+    }
+    LaunchedEffect(filtering) { if (filtering) restorePending = true }
+    LaunchedEffect(restorePending, filtering, rows.firstOrNull()?.key, rows.size) {
+        if (!restorePending || filtering || rows.isEmpty()) return@LaunchedEffect
+        val at = if (follow) -1 else rows.indexOfFirst { it.key == anchorKey }
+        if (at >= 0) {
+            listState.scrollToItem(at, anchorOffset)
+        } else {
+            // Following, or the line is gone (a new process): back to the latest
+            follow = true
+            listState.scrollToItem(0)
+        }
+        restorePending = false
+    }
+    // While scrolled up or searching, chat stops trimming, so what you're reading stays put
+    LaunchedEffect(follow, filtering) { chat.setPinned(follow && !filtering) }
+    val activity = remember(context) { context.findActivity() }
+    // A recreation (font size, language) comes straight back and must find the same lines
+    DisposableEffect(Unit) { onDispose { if (activity?.isChangingConfigurations != true) chat.setPinned(true) } }
     LaunchedEffect(rows.firstOrNull()?.key, rows.size, imeVisible, showEmotes) {
-        if (follow && rows.isNotEmpty()) listState.scrollToItem(0)
+        if (rows.isNotEmpty() && (if (filtering) resultsAtBottom else follow && !frozen)) listState.scrollToItem(0)
+    }
+    // Each new search starts at its newest hit
+    LaunchedEffect(filtering, searchQuery, quickFilter) {
+        if (filtering) {
+            resultsAtBottom = true
+            listState.scrollToItem(0)
+        }
     }
     val unseen by remember {
         derivedStateOf {
-            if (follow) return@derivedStateOf Unseen(0, 0)
+            if (follow || searchOpen || quickFilter != ChatQuickFilter.All) return@derivedStateOf Unseen(0, 0)
             val below = minOf(listState.firstVisibleItemIndex, rows.size)
             var count = 0
             var mentions = 0
@@ -352,7 +481,7 @@ fun NativeChat(
                 val row = rows[i]
                 if (row.key <= seenKey) break
                 if (row.line !is ChatLine.Info) count++
-                if (row.highlighted) mentions++
+                if (row.mentionsMe) mentions++
             }
             Unseen(count, mentions)
         }
@@ -440,11 +569,11 @@ fun NativeChat(
                 }
                 if (watchingFocus) FilterChipOverlay("Only people watching this stream", "Show everyone") { chat.setWatchingOnly(false) }
             }
-            if (!follow && !atBottom) {
+            if (!atBottom && (filtering || !follow)) {
                 NewMessagesPill(
                     unseen,
                     onClick = {
-                        follow = true
+                        if (!filtering) follow = true
                         scope.launch { listState.scrollToItem(0) }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
@@ -561,7 +690,14 @@ fun NativeChat(
     }
 
     lightboxUrl?.let { img ->
-        ImageLightboxOverlay(url = img, onOpenExternal = onOpenUrl, onDismiss = { lightboxUrl = null })
+        // A window of its own over the whole screen: drawn in place, the chat pager would put it beside
+        // the page, off-screen
+        Dialog(
+            onDismissRequest = { lightboxUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            ImageLightboxOverlay(url = img, onOpenExternal = onOpenUrl, onDismiss = { lightboxUrl = null })
+        }
     }
 
     if (showUsers) {
@@ -639,13 +775,21 @@ private fun ChatSearchBar(
     onClose: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     Column(Modifier.fillMaxWidth().background(scheme.surfaceContainerLow).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier
                     .weight(1f)
                     .height(36.dp)
-                    .background(scheme.surfaceContainerHigh, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.surfaceContainerHigh)
+                    // The whole pill, hint and icon included, puts the cursor in the field
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        runCatching { fieldFocus.requestFocus() }
+                        keyboard?.show()
+                    }
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -661,7 +805,7 @@ private fun ChatSearchBar(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface, fontSize = 13.sp),
                         cursorBrush = SolidColor(scheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                     )
                 }
                 if (query.isNotEmpty()) {
@@ -877,7 +1021,7 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
     val me by chat.me.collectAsStateWithLifecycle()
     val text = input.text
     val caret = input.selection.end.coerceIn(0, text.length)
-    val start = text.lastIndexOfAny(charArrayOf(' ', '\n'), (caret - 1).coerceAtLeast(0)).let { if (caret == 0) 0 else it + 1 }
+    val start = completionStart(text, caret)
     val word = if (caret > start) text.substring(start, caret) else ""
     // The user list is read when the word changes rather than watched: it changes all the time
     val suggestions = remember(word, emotes, me) {
@@ -914,9 +1058,7 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
             val emote = emotes.byPrefix[s]
             Row(
                 Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button) {
-                    val replaced = text.substring(0, start) + s + " " + text.substring(caret)
-                    val pos = start + s.length + 1
-                    onPick(TextFieldValue(replaced, TextRange(pos)))
+                    onPick(applyCompletion(input, s))
                 }.padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

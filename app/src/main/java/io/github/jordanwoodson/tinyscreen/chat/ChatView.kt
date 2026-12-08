@@ -10,6 +10,8 @@ data class ChatRow(
     /** From a muted or banned user, drawn as "<censored>" until tapped. */
     val censored: Boolean = false,
     val highlighted: Boolean = false,
+    /** Someone else's live message that says your nick, whether or not mentions are highlighted. */
+    val mentionsMe: Boolean = false,
 ) {
     val key: Long get() = line.key
 }
@@ -86,6 +88,13 @@ data class HighlightRules(
         return wordRegex?.containsMatchIn("${line.user.nick} ${line.raw}") == true
     }
 
+    /** A live message from someone else that says your nick: what the Mentions filter and the unread pill count. */
+    fun isMention(line: ChatLine.User): Boolean {
+        if (line.historical || line.whisper || line.pending) return false
+        if (meNick != null && line.user.key == meNick.lowercase()) return false
+        return mentionsMe(line)
+    }
+
     /** Your nick in the text, links excluded, whether or not mentions are highlighted. */
     fun mentionsMe(line: ChatLine.User): Boolean {
         val regex = self ?: return false
@@ -153,7 +162,7 @@ data class Censors(
  * highlight words) only run again when the filter changes.
  */
 class RowBuilder {
-    private class Facts(val line: ChatLine.User, val hidden: Boolean, val highlighted: Boolean)
+    private class Facts(val line: ChatLine.User, val hidden: Boolean, val highlighted: Boolean, val mention: Boolean)
 
     private var filter: ChatFilter? = null
     private var facts = HashMap<Long, Facts>()
@@ -173,9 +182,10 @@ class RowBuilder {
             var continued = false
             var censored = false
             var highlighted = false
+            var mention = false
             if (line is ChatLine.User) {
                 val f = facts[line.key]?.takeIf { it.line === line }
-                    ?: Facts(line, filter.hidesText(line), filter.highlights.matches(line))
+                    ?: Facts(line, filter.hidesText(line), filter.highlights.matches(line), filter.highlights.isMention(line))
                 nextFacts[line.key] = f
                 if (f.hidden) continue
                 val own = filter.isOwn(line)
@@ -183,14 +193,15 @@ class RowBuilder {
                 if (censored && !filter.showRemoved) continue
                 if (!own && watching != null && !line.historical && !line.whisper && line.user.key !in watching) continue
                 highlighted = f.highlighted
+                mention = f.mention
                 continued = !line.whisper && !line.historical && prev is ChatLine.User &&
                     prev.user.key == line.user.key && !prev.whisper && !prev.historical
             }
             val old = rows[line.key]
-            val row = if (old != null && old.line === line && old.continued == continued && old.censored == censored && old.highlighted == highlighted) {
+            val row = if (old != null && old.line === line && old.continued == continued && old.censored == censored && old.highlighted == highlighted && old.mentionsMe == mention) {
                 old
             } else {
-                ChatRow(line, continued, censored, highlighted)
+                ChatRow(line, continued, censored, highlighted, mention)
             }
             nextRows[line.key] = row
             out += row
