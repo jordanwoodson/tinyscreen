@@ -89,7 +89,7 @@ class SettingsRepositoryTest {
             landscapeChatSide = ChatSide.Left,
             landscapeChatWidthFraction = 0.48f,
             landscapeChatVisible = false,
-        ),
+        ).withPortraitCinema(true), // what Cinema Mode put away is kept across restarts
         unfoldedUi = UnfoldedUiPreset.LeftHanded.config.copy(
             arrangement = UnfoldedArrangement.Stacked,
             detailsWidthFraction = 0.42f,
@@ -421,6 +421,52 @@ class SettingsRepositoryTest {
         assertEquals(UnfoldedUiPreset.ChatHeavy, UnfoldedUiPreset.matching(nudgedUnfolded))
         val customUnfolded = UnfoldedUiPreset.Balanced.config.copy(showBrowsePane = false)
         assertEquals(null, UnfoldedUiPreset.matching(customUnfolded))
+    }
+
+    @Test
+    fun cinemaModeIsTheActiveProfilesOwnLayoutChoice() {
+        // Portrait: on hides the details bar and top embeds, as the Cinema preset does; off brings back the same bars
+        val streamInfo = NormalUiPreset.StreamInfo.config
+        val cinema = streamInfo.withPortraitCinema(true)
+        assertTrue(cinema.portraitCinema)
+        assertEquals(PortraitDetailsBar.Hidden, cinema.detailsBar)
+        assertFalse(cinema.showTopEmbeds)
+        assertEquals(cinema, cinema.withPortraitCinema(true))
+        val restored = cinema.withPortraitCinema(false)
+        assertFalse(restored.portraitCinema)
+        assertEquals(streamInfo, restored)
+        assertEquals(NormalUiPreset.StreamInfo, NormalUiPreset.matching(restored))
+        // The sheet shows what the screen shows: Default with Cinema Mode on is no longer Default
+        assertEquals(null, NormalUiPreset.matching(NormalUiPreset.Standard.config.withPortraitCinema(true)))
+        assertEquals(NormalUiPreset.Standard, NormalUiPreset.matching(NormalUiPreset.Standard.config.withPortraitCinema(true).withPortraitCinema(false)))
+
+        // A preset that hides the details is Cinema Mode on; turning it off brings back the default bars
+        val fromPreset = AppSettings().applyNormalUiPreset(NormalUiPreset.Cinema).normalUi
+        assertTrue(fromPreset.portraitCinema)
+        val off = fromPreset.withPortraitCinema(false)
+        assertEquals(PortraitDetailsBar.Compact, off.detailsBar)
+        assertTrue(off.showTopEmbeds)
+        // Applying a preset while Cinema Mode is on is never overridden by it
+        val applied = AppSettings(normalUi = cinema).applyNormalUiPreset(NormalUiPreset.StreamInfo).normalUi
+        assertFalse(applied.portraitCinema)
+        assertEquals(PortraitDetailsBar.Expanded, applied.detailsBar)
+        // A preset saved in Cinema Mode doesn't carry what Cinema Mode put away
+        val saved = AppSettings(normalUi = cinema).withSavedNormalUiPreset("Mine").customNormalUiPresets.single().config
+        assertEquals(null, saved.cinemaRestore)
+
+        // Tall landscape: the stream controls under the video
+        val landscape = NormalUiPreset.Standard.config.withLandscapeCinema(true)
+        assertTrue(landscape.landscapeCinema)
+        assertFalse(landscape.landscapeShowControls)
+        assertEquals(NormalUiPreset.Standard.config, landscape.withLandscapeCinema(false))
+
+        // Unfolded: the details pane
+        val hub = UnfoldedUiPreset.StackedHub.config.withCinema(true)
+        assertTrue(hub.cinema)
+        assertFalse(hub.showDetailsPane)
+        assertEquals(UnfoldedUiPreset.StackedHub, UnfoldedUiPreset.matching(hub.withCinema(false)))
+        assertTrue(UnfoldedUiPreset.CinemaSplit.config.cinema)
+        assertFalse(AppSettings(unfoldedUi = hub).applyUnfoldedUiPreset(UnfoldedUiPreset.StackedHub).unfoldedUi.cinema)
     }
 
     @Test

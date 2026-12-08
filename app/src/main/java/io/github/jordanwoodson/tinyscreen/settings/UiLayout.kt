@@ -67,6 +67,13 @@ enum class UnfoldedVideoHeight(val label: String, val heightOverWidth: Float) {
     Large("Large", 0.68f),
 }
 
+/** The portrait bars that Cinema Mode hid. */
+@Serializable
+data class PortraitCinemaRestore(
+    val detailsBar: PortraitDetailsBar,
+    val showTopEmbeds: Boolean,
+)
+
 /**
  * Full UI layout customization for normal phone & foldable cover screens (portrait and landscape).
  */
@@ -83,10 +90,41 @@ data class NormalUiConfig(
     val landscapeChatWidthFraction: Float = 0.34f,
     val landscapeShowTopEmbeds: Boolean = true,
     val landscapeShowControls: Boolean = true,
+    /** While portrait Cinema Mode is on: the bars it put away, so turning it off brings them back. */
+    val cinemaRestore: PortraitCinemaRestore? = null,
 ) {
     fun sanitized(): NormalUiConfig = copy(
         landscapeChatWidthFraction = landscapeChatWidthFraction.coerceIn(0.15f, 0.70f),
     )
+
+    /** Portrait Cinema Mode is the stream details bar hidden, as the Cinema preset has it. */
+    val portraitCinema: Boolean get() = detailsBar == PortraitDetailsBar.Hidden
+
+    /**
+     * Turns portrait Cinema Mode on (hides the stream details bar and the top embeds, like the Cinema
+     * preset) or off (brings back what it hid, or the defaults when a preset hid them).
+     */
+    fun withPortraitCinema(on: Boolean): NormalUiConfig = when {
+        on == portraitCinema -> this
+        on -> copy(
+            detailsBar = PortraitDetailsBar.Hidden,
+            showTopEmbeds = false,
+            cinemaRestore = PortraitCinemaRestore(detailsBar, showTopEmbeds),
+        )
+        else -> {
+            val defaults = NormalUiConfig()
+            copy(
+                detailsBar = cinemaRestore?.detailsBar?.takeUnless { it == PortraitDetailsBar.Hidden } ?: defaults.detailsBar,
+                showTopEmbeds = cinemaRestore?.showTopEmbeds ?: defaults.showTopEmbeds,
+                cinemaRestore = null,
+            )
+        }
+    }
+
+    /** Cinema Mode on a tall landscape screen is the stream controls under the video hidden. */
+    val landscapeCinema: Boolean get() = !landscapeShowControls
+
+    fun withLandscapeCinema(on: Boolean): NormalUiConfig = copy(landscapeShowControls = !on)
 
     fun matchesPreset(other: NormalUiConfig): Boolean =
         videoSize == other.videoSize &&
@@ -127,6 +165,11 @@ data class UnfoldedUiConfig(
         chatWidthFraction = chatWidthFraction.coerceIn(0.15f, 0.70f),
         detailsWidthFraction = detailsWidthFraction.coerceIn(0.22f, 0.48f),
     )
+
+    /** Cinema Mode on the unfolded screen is the details pane hidden, leaving video and chat. */
+    val cinema: Boolean get() = !showDetailsPane
+
+    fun withCinema(on: Boolean): UnfoldedUiConfig = copy(showDetailsPane = !on)
 
     fun matchesPreset(other: UnfoldedUiConfig): Boolean =
         arrangement == other.arrangement &&

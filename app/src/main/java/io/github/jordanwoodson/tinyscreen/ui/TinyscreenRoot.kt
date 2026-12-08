@@ -395,7 +395,6 @@ private fun MainScreen(
     var browseOpen by rememberSaveable { mutableStateOf(false) }
     var bookmarkDialogOpen by rememberSaveable { mutableStateOf(false) }
     var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
-    var cinema by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
     var layoutSheetOpen by rememberSaveable { mutableStateOf(false) }
     val showUsersState = remember { mutableIntStateOf(0) }
@@ -621,18 +620,14 @@ private fun MainScreen(
                 val videos by vm.videos.collectAsState()
                 val content by vm.content.collectAsState()
                 val secondary by vm.secondaryEmbed.collectAsState()
-                val effectiveCinema = cinema || !unfoldedUi.showDetailsPane
+                // Cinema Mode is the profile's own details pane switch, so the presets sheet always agrees
+                val cinema = unfoldedUi.cinema
                 val items = buildList {
                     add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize) { layoutSheetOpen = true })
                     add(
-                        ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = effectiveCinema) {
-                            if (!unfoldedUi.showDetailsPane) {
-                                cinema = false
-                                graph.settings.launchUpdate(graph.scope) {
-                                    it.copy(unfoldedUi = it.unfoldedUi.copy(showDetailsPane = true))
-                                }
-                            } else {
-                                cinema = !cinema
+                        ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) {
+                            graph.settings.launchUpdate(graph.scope) {
+                                it.copy(unfoldedUi = it.unfoldedUi.withCinema(!it.unfoldedUi.cinema))
                             }
                         },
                     )
@@ -687,7 +682,7 @@ private fun MainScreen(
                     videoHeightRatio = unfoldedUi.videoHeight.heightOverWidth,
                     compactDetails = !unfoldedUi.showBrowsePane,
                     stream = { stream(it, StreamSlot(fullscreen = fullscreen)) },
-                    details = if (effectiveCinema) {
+                    details = if (cinema) {
                         null
                     } else {
                         { modifier ->
@@ -733,8 +728,11 @@ private fun MainScreen(
                     vm = vm,
                     host = host,
                     settings = settings,
-                    cinema = cinema,
-                    onCinema = { cinema = !cinema },
+                    onCinema = {
+                        graph.settings.launchUpdate(graph.scope) {
+                            it.copy(normalUi = it.normalUi.withLandscapeCinema(!it.normalUi.landscapeCinema))
+                        }
+                    },
                     onLayoutPresets = { layoutSheetOpen = true },
                     onMenu = openMenu,
                     onReconnect = reconnect,
@@ -749,17 +747,11 @@ private fun MainScreen(
                     activity = activity,
                     webEmbed = webEmbed,
                     settings = settings,
-                    cinema = cinema,
                     chatOnly = chatOnly,
                     emoteTrayOpen = emoteTrayOpen,
                     onCinema = {
-                        if (normalUi.detailsBar == PortraitDetailsBar.Hidden) {
-                            cinema = false
-                            graph.settings.launchUpdate(graph.scope) {
-                                it.copy(normalUi = it.normalUi.copy(detailsBar = PortraitDetailsBar.Compact))
-                            }
-                        } else {
-                            cinema = !cinema
+                        graph.settings.launchUpdate(graph.scope) {
+                            it.copy(normalUi = it.normalUi.withPortraitCinema(!it.normalUi.portraitCinema))
                         }
                     },
                     onChatOnly = { chatOnly = it },
@@ -793,7 +785,6 @@ private fun PortraitLayout(
     activity: MainActivity,
     webEmbed: WebEmbedHolder,
     settings: AppSettings,
-    cinema: Boolean,
     chatOnly: Boolean,
     emoteTrayOpen: Boolean,
     onCinema: () -> Unit,
@@ -808,13 +799,14 @@ private fun PortraitLayout(
     chat: @Composable (Modifier, ChatBar) -> Unit,
 ) {
     val normalUi = settings.normalUi
-    val effectiveCinema = cinema || normalUi.detailsBar == PortraitDetailsBar.Hidden
+    // Cinema Mode is the profile's own details bar setting, so the presets sheet always agrees
+    val cinema = normalUi.portraitCinema
     val imeVisible = WindowInsets.isImeVisible
     val keyboardOpen = imeVisible || emoteTrayOpen
     val items = buildList {
         add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
         // Cinema Mode hides the stream details, which chat-only mode has already put away
-        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = effectiveCinema, onClick = onCinema))
+        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
         add(
             if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { onChatOnly(false) }
             else ChatBarItem("Chat only", Icons.Filled.TvOff) { onChatOnly(true) },
@@ -856,7 +848,7 @@ private fun PortraitLayout(
                 Box(Modifier.layoutId(PortraitPart.MiniBar)) {
                     MiniPlayerBar(vm = vm, webEmbed = webEmbed, onExpand = { onChatOnly(false) })
                 }
-                if (!effectiveCinema) {
+                if (!cinema) {
                     Box(Modifier.layoutId(PortraitPart.Controls)) {
                         StreamControlsFor(
                             vm,
@@ -1209,7 +1201,6 @@ private fun LandscapeLayout(
     vm: BigscreenViewModel,
     host: HostActions,
     settings: AppSettings,
-    cinema: Boolean,
     onCinema: () -> Unit,
     onLayoutPresets: () -> Unit,
     onMenu: () -> Unit,
@@ -1249,7 +1240,7 @@ private fun LandscapeLayout(
         items = buildList {
             add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
             // Only where it changes something: a phone held sideways has no stream details to hide
-            if (tall) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema || !normalUi.landscapeShowControls, onClick = onCinema))
+            if (tall) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = normalUi.landscapeCinema, onClick = onCinema))
             add(
                 ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) {
                     graph.settings.launchUpdate(graph.scope) {
@@ -1274,7 +1265,7 @@ private fun LandscapeLayout(
             content = {
                 Column(Modifier.layoutId(LandscapePart.Stream)) {
                     stream(Modifier.weight(1f).fillMaxWidth(), StreamSlot(fullscreen = true, chatToggle = true, onMenu = onMenu))
-                    if (!cinema && normalUi.landscapeShowControls && tall) {
+                    if (normalUi.landscapeShowControls && tall) {
                         StreamControlsFor(vm, host, activity)
                     }
                 }

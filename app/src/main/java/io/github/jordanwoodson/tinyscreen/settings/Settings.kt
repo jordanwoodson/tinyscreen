@@ -240,7 +240,7 @@ data class AppSettings(
         val clean = name.trim().take(32)
         if (clean.isEmpty()) return this
         val id = presetIdFor(clean)
-        val entry = CustomNormalUiPreset(id = id, name = clean, config = normalUi.sanitized())
+        val entry = CustomNormalUiPreset(id = id, name = clean, config = normalUi.sanitized().copy(cinemaRestore = null))
         val updated = (customNormalUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
             .takeLast(MAX_CUSTOM_PRESETS)
         return copy(customNormalUiPresets = updated)
