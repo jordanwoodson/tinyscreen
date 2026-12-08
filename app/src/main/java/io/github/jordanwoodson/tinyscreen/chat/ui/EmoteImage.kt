@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -25,6 +26,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import coil3.compose.AsyncImage
 import coil3.gif.repeatCount
 import coil3.imageLoader
@@ -35,6 +39,7 @@ import coil3.request.maxBitmapSize
 import coil3.toBitmap
 import io.github.jordanwoodson.tinyscreen.chat.Emote
 import io.github.jordanwoodson.tinyscreen.chat.SpriteAnimation
+import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -43,9 +48,20 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** Draws an emote at its CSS size; sprite sheets are shown through a one-frame window and stepped. */
+/**
+ * Draws an emote at its CSS size; sprite sheets are shown through a one-frame window and stepped.
+ * [tapToReplay] lets a tap replay a sprite's animation: turn it off inside a control (picker cell,
+ * suggestion chip) so the tap reaches the control instead.
+ */
 @Composable
-fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier = Modifier, onLoaded: (() -> Unit)? = null) {
+fun EmoteImage(
+    emote: Emote,
+    scale: Float,
+    animate: Boolean,
+    modifier: Modifier = Modifier,
+    tapToReplay: Boolean = true,
+    onLoaded: (() -> Unit)? = null,
+) {
     val w: Dp = (emote.width * scale).dp
     val h: Dp = (emote.height * scale).dp
     if (!emote.cropped) {
@@ -78,13 +94,22 @@ fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier 
     // Read only while drawing, so stepping a frame redraws the canvas without recomposing
     var offset by remember(emote) { mutableIntStateOf(sprite?.let { resting(emote, it) } ?: emote.restOffset) }
     var plays by remember { mutableIntStateOf(0) }
+    // Which play (by [plays]) last ran to its end, so a finished one isn't started again on resuming
+    var finished by remember(emote) { mutableIntStateOf(-1) }
+    // Stepped only while someone can see it: not behind Settings or Whispers, on a chat page that's
+    // been swiped away, or with the app in the background
+    var onScreen by remember { mutableStateOf(true) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val running = onScreen && LocalPanelsVisible.current && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     if (sprite != null) {
-        LaunchedEffect(bitmap != null, plays, animate, emote) {
+        LaunchedEffect(bitmap != null, plays, animate, emote, running) {
             if (bitmap == null) return@LaunchedEffect
-            if (!animate && plays == 0) {
+            if ((!animate && plays == 0) || finished == plays) {
                 offset = resting(emote, sprite)
                 return@LaunchedEffect
             }
+            // Paused on the frame it was showing
+            if (!running) return@LaunchedEffect
             // steps(n): n equal intervals per play, so the canvas only changes at the sprite's own frame rate
             val frameMs = (sprite.durationMs.toLong() / sprite.frames).coerceAtLeast(16)
             val iterations = if (plays > 0) 1 else if (sprite.iterations == 0) Int.MAX_VALUE else sprite.iterations
@@ -95,14 +120,16 @@ fun EmoteImage(emote: Emote, scale: Float, animate: Boolean, modifier: Modifier 
                 }
             }
             offset = resting(emote, sprite)
+            finished = plays
         }
     }
     Canvas(
         modifier
             .size(w, h)
             .semantics { contentDescription = emote.prefix }
+            .then(if (sprite != null) Modifier.onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it } else Modifier)
             .then(
-                if (sprite != null) {
+                if (sprite != null && tapToReplay) {
                     // Tapping replays it, like hovering on the site
                     Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { plays++ }
                 } else {

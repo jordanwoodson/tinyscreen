@@ -68,9 +68,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -269,11 +271,17 @@ private fun EmoteCell(e: Emote, allowed: Boolean, scale: Float, onPick: () -> Un
             .height(48.dp)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(6.dp))
             .combinedClickable(
+                role = Role.Button,
                 onClickLabel = if (allowed) "Insert" else "Show details",
                 onClick = { if (allowed) onPick() else onDetails() },
                 onLongClickLabel = "Show details",
                 onLongClick = onDetails,
             )
+            // One button named after its emote, instead of the image, placeholder and lock read apart
+            .clearAndSetSemantics {
+                contentDescription = e.prefix
+                if (!allowed) stateDescription = "Locked"
+            }
             .padding(4.dp)
             .alpha(if (allowed) 1f else 0.35f),
         contentAlignment = Alignment.Center,
@@ -284,7 +292,7 @@ private fun EmoteCell(e: Emote, allowed: Boolean, scale: Float, onPick: () -> Un
         }
         // Wide emotes shrink to fit the cell
         val fit = minOf(scale, 44f / e.width.coerceAtLeast(1), 40f / e.height.coerceAtLeast(1))
-        EmoteImage(e, fit, animate = false, onLoaded = { loaded = true })
+        EmoteImage(e, fit, animate = false, tapToReplay = false, onLoaded = { loaded = true })
         if (!allowed) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(12.dp).align(Alignment.BottomEnd))
     }
 }
