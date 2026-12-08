@@ -21,8 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -171,11 +172,13 @@ fun ImageLightboxOverlay(url: String, onOpenExternal: (String) -> Unit, onDismis
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { onOpenExternal(url) }) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", tint = Color.White, modifier = Modifier.size(22.dp))
+            // On a dark disc of their own, so they show over a white image as well as a dark one
+            val onImage = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.6f), contentColor = Color.White)
+            FilledIconButton(onClick = { onOpenExternal(url) }, colors = onImage) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", modifier = Modifier.size(22.dp))
             }
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Filled.Close, "Close preview", tint = Color.White, modifier = Modifier.size(24.dp))
+            FilledIconButton(onClick = onDismiss, colors = onImage) {
+                Icon(Icons.Filled.Close, "Close preview", modifier = Modifier.size(24.dp))
             }
         }
     }

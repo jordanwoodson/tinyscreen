@@ -77,6 +77,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -440,7 +442,13 @@ fun WhispersScreen(
                 }
             }
             lightboxUrl?.let { img ->
-                ImageLightboxOverlay(url = img, onOpenExternal = onOpenUrl, onDismiss = { lightboxUrl = null })
+                // Full screen in a window of its own, as in the live chat, not inside the conversation
+                Dialog(
+                    onDismissRequest = { lightboxUrl = null },
+                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                ) {
+                    ImageLightboxOverlay(url = img, onOpenExternal = onOpenUrl, onDismiss = { lightboxUrl = null })
+                }
             }
         }
     }
