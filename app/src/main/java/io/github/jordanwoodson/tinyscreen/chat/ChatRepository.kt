@@ -656,11 +656,15 @@ class ChatRepository(
         val reading = visibleConversation.value.equals(from, ignoreCase = true) &&
             _openConversation.value.equals(from, ignoreCase = true)
         if (reading) {
-            _conversationMessages.value = _conversationMessages.value + WhisperMessage(id, from, _me.value?.nick.orEmpty(), text, ts)
-            val account = accountGeneration
-            if (id != null) scope.launch {
-                if (account == accountGeneration && visibleConversation.value.equals(from, true)) {
-                    runCatching { ChatApi.markRead(id) }
+            // The inbox load may already have brought this message: one row per server id
+            val known = id != null && _conversationMessages.value.any { it.id == id }
+            if (!known) {
+                _conversationMessages.value = _conversationMessages.value + WhisperMessage(id, from, _me.value?.nick.orEmpty(), text, ts)
+                val account = accountGeneration
+                if (id != null) scope.launch {
+                    if (account == accountGeneration && visibleConversation.value.equals(from, true)) {
+                        runCatching { whisperHttp.markRead(id) }
+                    }
                 }
             }
         } else {
@@ -1123,27 +1127,25 @@ class ChatRepository(
             if (visible == null) return@launch
             val account = accountGeneration
             inboxJob = scope.launch {
-                val messages = runCatching { ChatApi.inbox(visible) }.getOrNull() ?: return@launch
+                val messages = runCatching { whisperHttp.inbox(visible) }.getOrNull() ?: return@launch
                 if (account != accountGeneration || visible != visibleConversation.value) return@launch
-                val loaded = messages.mapNotNullTo(HashSet()) { it.id }
-                val remaining = _conversationMessages.value.filter { local ->
-                    if (local.id != null) {
-                        local.id !in loaded
-                    } else {
-                        // Drop optimistic copy if the inbox response already returned the same sent message
-                        messages.none { remote ->
-                            remote.from.equals(local.from, ignoreCase = true) &&
-                                remote.text == local.text &&
-                                kotlin.math.abs(remote.timestamp - local.timestamp) < 60_000
-                        }
-                    }
-                }
-                _conversationMessages.value = messages + remaining
+                _conversationMessages.value = mergeInbox(messages, _conversationMessages.value)
                 _conversations.value = _conversations.value.map { if (it.username.equals(visible, true)) it.copy(unread = 0) else it }
-                ChatApi.unreadCount()?.let { if (account == accountGeneration) _unreadWhispers.value = it }
+                whisperHttp.unreadCount()?.let { if (account == accountGeneration) _unreadWhispers.value = it }
             }
         }
     }
+
+    /** The whisper HTTP calls the conversation screen makes; tests replace them. */
+    @VisibleForTesting
+    internal interface WhisperHttp {
+        suspend fun inbox(nick: String): List<WhisperMessage> = ChatApi.inbox(nick)
+        suspend fun unreadCount(): Int? = ChatApi.unreadCount()
+        suspend fun markRead(messageId: Long) = ChatApi.markRead(messageId)
+    }
+
+    @VisibleForTesting
+    internal var whisperHttp: WhisperHttp = object : WhisperHttp {}
 
     fun sendWhisper(nick: String, text: String) {
         scope.launch { whisper(nick, text, fromDm = false) }
@@ -1688,6 +1690,32 @@ class ChatRepository(
         private val POLL_OPEN_QUESTION = Regex("^(how|why|when|what|where)\\b", RegexOption.IGNORE_CASE)
 
         fun validNick(nick: String) = NICK.matches(nick)
+
+        /**
+         * A conversation after its inbox load: the loaded messages, then the local ones the load didn't
+         * include. Each server id appears once (the list is keyed by it), and an unconfirmed copy of a
+         * sent message gives way to the loaded one with the same sender and text, one for one.
+         */
+        @VisibleForTesting
+        internal fun mergeInbox(loaded: List<WhisperMessage>, local: List<WhisperMessage>): List<WhisperMessage> {
+            // Keep the server's order; drop repeats of an id
+            val loadedIds = HashSet<Long>()
+            val messages = loaded.filter { m -> m.id == null || loadedIds.add(m.id) }
+            val localIds = local.mapNotNullTo(HashSet()) { it.id }
+            // Loaded messages this device hasn't shown yet are the ones an optimistic copy can stand for
+            val unclaimed = messages.filterTo(ArrayList()) { it.id == null || it.id !in localIds }
+            val remaining = local.filter { m ->
+                if (m.id != null) return@filter m.id !in loadedIds
+                if (m.state == WhisperState.Failed) return@filter true
+                val match = unclaimed.indexOfFirst { remote ->
+                    remote.from.equals(m.from, ignoreCase = true) && remote.text == m.text &&
+                        kotlin.math.abs(remote.timestamp - m.timestamp) < 60_000
+                }
+                if (match >= 0) unclaimed.removeAt(match)
+                match < 0
+            }
+            return messages + remaining
+        }
 
         /** Events the backlog replays that add a line or chip, besides MSG (deduped by its hash). */
         private val REPLAYED = setOf(

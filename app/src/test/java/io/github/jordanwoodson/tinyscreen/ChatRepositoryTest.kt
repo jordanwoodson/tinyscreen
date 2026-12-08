@@ -6,6 +6,9 @@ import io.github.jordanwoodson.tinyscreen.chat.ChatAssets
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
 import io.github.jordanwoodson.tinyscreen.chat.InfoKind
+import io.github.jordanwoodson.tinyscreen.chat.WhisperMessage
+import io.github.jordanwoodson.tinyscreen.chat.WhisperState
+import kotlinx.coroutines.CompletableDeferred
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +102,87 @@ class ChatRepositoryTest {
         assertEquals(1, chat.unreadWhispers.value)
         assertEquals(1, chat.conversations.value.single().unread)
         assertTrue(chat.conversationMessages.value.isEmpty())
+    }
+
+    /** Serves one conversation's inbox once [gate] opens; touches no network. */
+    private class FakeInbox(val messages: List<WhisperMessage>) : ChatRepository.WhisperHttp {
+        val gate = CompletableDeferred<Unit>()
+        override suspend fun inbox(nick: String): List<WhisperMessage> { gate.await(); return messages }
+        override suspend fun unreadCount(): Int? = null
+        override suspend fun markRead(messageId: Long) = Unit
+    }
+
+    private suspend fun readConversation(nick: String, inbox: FakeInbox) {
+        chat.whisperHttp = inbox
+        chat.receive("""ME {"id":1,"nick":"Jordan"}""")
+        chat.openWhisper(nick)
+        chat.idle()
+        chat.setVisibleConversation(nick)
+        settle()
+    }
+
+    /** Waits for the inbox job and anything it queued. */
+    private suspend fun settle() = repeat(3) { chat.idle() }
+
+    private val aliceHello = WhisperMessage(7, "Alice", "Jordan", "hello", 1_000)
+    private val aliceFrame = """PRIVMSG {"nick":"Alice","data":"hello","timestamp":1000,"messageid":7}"""
+
+    @Test
+    fun aWhisperLoadedOverHttpBeforeItsSocketFrameShowsOnce() = runBlocking {
+        val inbox = FakeInbox(listOf(aliceHello)).also { it.gate.complete(Unit) }
+        readConversation("Alice", inbox)
+        assertEquals(listOf(7L), chat.conversationMessages.value.map { it.id })
+        chat.receive(aliceFrame)
+        assertEquals(listOf(7L), chat.conversationMessages.value.map { it.id })
+    }
+
+    @Test
+    fun aWhisperArrivingOnTheSocketBeforeTheHttpLoadShowsOnce() = runBlocking {
+        val inbox = FakeInbox(listOf(aliceHello))
+        readConversation("Alice", inbox)
+        chat.receive(aliceFrame)
+        assertEquals(listOf(7L), chat.conversationMessages.value.map { it.id })
+        inbox.gate.complete(Unit)
+        settle()
+        assertEquals(listOf(7L), chat.conversationMessages.value.map { it.id })
+    }
+
+    @Test
+    fun aNewWhisperAfterTheLoadIsStillAdded() = runBlocking {
+        val inbox = FakeInbox(listOf(aliceHello)).also { it.gate.complete(Unit) }
+        readConversation("Alice", inbox)
+        chat.receive("""PRIVMSG {"nick":"Alice","data":"again","timestamp":2000,"messageid":8}""")
+        assertEquals(listOf(7L, 8L), chat.conversationMessages.value.map { it.id })
+    }
+
+    @Test
+    fun inboxMergeKeepsOneRowPerMessage() {
+        fun sent(text: String, ts: Long, state: WhisperState = WhisperState.Sent) =
+            WhisperMessage(null, "Jordan", "Alice", text, ts, state)
+        val loaded = listOf(
+            WhisperMessage(1, "Alice", "Jordan", "hi", 1_000),
+            WhisperMessage(2, "Jordan", "Alice", "ok", 2_000),
+            WhisperMessage(2, "Jordan", "Alice", "ok", 2_000),
+        )
+        // The server repeating an id, a socket copy of a loaded id, and an unconfirmed copy of a loaded send
+        val local = listOf(WhisperMessage(1, "Alice", "Jordan", "hi", 1_000), sent("ok", 2_100, WhisperState.Sending))
+        assertEquals(listOf(1L, 2L), ChatRepository.mergeInbox(loaded, local).map { it.id })
+
+        // The same text sent twice, only one of which the server had stored yet: the other stays
+        val twice = ChatRepository.mergeInbox(loaded.take(2), listOf(sent("ok", 2_100), sent("ok", 2_200, WhisperState.Sending)))
+        assertEquals(listOf(1L, 2L, null), twice.map { it.id })
+        assertEquals(WhisperState.Sending, twice.last().state)
+
+        // A send that failed is not the stored message with the same text
+        val failed = ChatRepository.mergeInbox(loaded.take(2), listOf(sent("ok", 2_100, WhisperState.Failed)))
+        assertEquals(listOf(1L, 2L, null), failed.map { it.id })
+
+        // A message already on screen by its id can't also stand in for an unconfirmed copy
+        val shown = ChatRepository.mergeInbox(
+            loaded.take(2),
+            listOf(WhisperMessage(2, "Jordan", "Alice", "ok", 2_000), sent("ok", 2_500)),
+        )
+        assertEquals(listOf(1L, 2L, null), shown.map { it.id })
     }
 
     @Test
