@@ -1,0 +1,41 @@
+{
+ "data": {
+  "caption_language_codes": [
+   "de",
+   "en",
+   "es",
+   "fr",
+   "pt",
+   "pl"
+  ],
+  "category": {
+   "id": 15,
+   "name": "Just Chatting",
+   "slug": "just-chatting"
+  },
+  "channel": {
+   "id": 1772249,
+   "slug": "destiny",
+   "username": "Destiny"
+  },
+  "duration": 25080,
+  "end_time": "2026-12-06T01:33:21Z",
+  "id": "01a2477b-cf10-75ba-bd13-93178da6e5bb",
+  "is_live": false,
+  "is_mature": false,
+  "language": "en",
+  "original_expires_at": "2027-01-04T18:33:46Z",
+  "recording_url": "https://stream.kick.com/3c81249a5ce0/ivs/v1/196233775518/0PMYoN0I2p4i/2026/12/5/18/33/lXAAb49ZTtz8/media/hls/master.m3u8",
+  "start_time": "2026-12-05T18:33:46Z",
+  "status": "public",
+  "thumbnail": {
+   "frame_ms": 12540000,
+   "src": "https://web.kick.com/api/v1/videos/01a2477b-cf10-75ba-bd13-93178da6e5bb/thumbnails/12540000.jpeg?cwt=trimmed",
+   "srcSet": ""
+  },
+  "tier": "unverified",
+  "title": "bing chilling! streamin' and memein'",
+  "viewer_count": 48476
+ },
+ "message": "Success"
+}

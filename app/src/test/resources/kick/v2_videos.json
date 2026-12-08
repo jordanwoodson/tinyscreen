@@ -1,0 +1,74 @@
+[
+ {
+  "id": 142536170,
+  "slug": "8f63461e1930a5e3-chillin-like-a-villin",
+  "channel_id": 1772249,
+  "created_at": "2026-12-07 20:49:57",
+  "session_title": "chillin' like a villin'",
+  "is_live": true,
+  "start_time": "2026-12-07 20:49:52",
+  "source": "",
+  "duration": 0,
+  "video": {
+   "id": 138233888,
+   "live_stream_id": 142536170,
+   "created_at": "2026-12-07T20:49:57.000000Z",
+   "uuid": "9443bbcf-b425-42bd-877a-65a80d5f4dee",
+   "status": "public"
+  }
+ },
+ {
+  "id": 142368519,
+  "slug": "87a11456-wow-hi-moderating-zee-vs-nse-tonight-at-9-eastern",
+  "channel_id": 1772249,
+  "created_at": "2026-12-06 21:10:11",
+  "session_title": "wow hi | Moderating Zee vs NSE tonight at 9 Eastern",
+  "is_live": false,
+  "start_time": "2026-12-06 21:10:11",
+  "source": "",
+  "duration": 31169000,
+  "video": {
+   "id": 138066242,
+   "live_stream_id": 142368519,
+   "created_at": "2026-12-06T21:10:11.000000Z",
+   "uuid": "9af6d0f5-14be-46a2-a3c3-5ff75f39baf6",
+   "status": "public"
+  }
+ },
+ {
+  "id": 142140889,
+  "slug": "7d9552e729a537c6-bing-chilling-streamin-and-memein",
+  "channel_id": 1772249,
+  "created_at": "2026-12-05 18:33:46",
+  "session_title": "bing chilling! streamin' and memein'",
+  "is_live": false,
+  "start_time": "2026-12-05 18:33:46",
+  "source": "",
+  "duration": 25080000,
+  "video": {
+   "id": 137838620,
+   "live_stream_id": 142140889,
+   "created_at": "2026-12-05T18:33:46.000000Z",
+   "uuid": "19aa4598-a14b-469c-a0b3-49c9732374b6",
+   "status": "public"
+  }
+ },
+ {
+  "id": 141948090,
+  "slug": "f433311bb502a983-supreme-court-ar-15-arguments-other-memes",
+  "channel_id": 1772249,
+  "created_at": "2026-12-04 19:32:00",
+  "session_title": "Supreme Court AR-15 arguments | Other memes",
+  "is_live": false,
+  "start_time": "2026-12-04 19:31:55",
+  "source": "",
+  "duration": 21208000,
+  "video": {
+   "id": 137645832,
+   "live_stream_id": 141948090,
+   "created_at": "2026-12-04T19:32:00.000000Z",
+   "uuid": "b151b236-c8ef-4b7b-b090-dab1aedc1a6e",
+   "status": "public"
+  }
+ }
+]

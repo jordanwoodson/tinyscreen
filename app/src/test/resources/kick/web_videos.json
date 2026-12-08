@@ -1,0 +1,155 @@
+{
+ "data": [
+  {
+   "caption_language_codes": [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "pt",
+    "pl"
+   ],
+   "category": {
+    "id": 15,
+    "name": "Just Chatting",
+    "slug": "just-chatting"
+   },
+   "channel": {
+    "id": 1772249,
+    "slug": "destiny",
+    "username": "Destiny"
+   },
+   "duration": 0,
+   "id": "01a25245-2180-7c0b-a0f3-c4d99e54bbb6",
+   "is_live": true,
+   "is_mature": false,
+   "language": "en",
+   "original_expires_at": "2027-01-06T20:49:52Z",
+   "recording_url": "",
+   "start_time": "2026-12-07T20:49:52Z",
+   "status": "public",
+   "thumbnail": {
+    "src": "https://web.kick.com/api/v1/channels/1772249/thumbnail.jpeg?cwt=trimmed",
+    "srcSet": ""
+   },
+   "tier": "unverified",
+   "title": "chillin' like a villin'",
+   "viewer_count": 0
+  },
+  {
+   "caption_language_codes": [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "pt",
+    "pl"
+   ],
+   "category": {
+    "id": 15,
+    "name": "Just Chatting",
+    "slug": "just-chatting"
+   },
+   "channel": {
+    "id": 1772249,
+    "slug": "destiny",
+    "username": "Destiny"
+   },
+   "duration": 31169,
+   "end_time": "2026-12-07T05:51:14Z",
+   "id": "01a24d31-5f38-7053-a932-fe6e07512325",
+   "is_live": false,
+   "is_mature": false,
+   "language": "en",
+   "original_expires_at": "2027-01-05T21:10:11Z",
+   "recording_url": "",
+   "start_time": "2026-12-06T21:10:11Z",
+   "status": "public",
+   "thumbnail": {
+    "frame_ms": 15584500,
+    "src": "https://web.kick.com/api/v1/videos/01a24d31-5f38-7053-a932-fe6e07512325/thumbnails/15584500.jpeg?cwt=trimmed",
+    "srcSet": ""
+   },
+   "tier": "unverified",
+   "title": "wow hi | Moderating Zee vs NSE tonight at 9 Eastern",
+   "viewer_count": 58769
+  },
+  {
+   "caption_language_codes": [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "pt",
+    "pl"
+   ],
+   "category": {
+    "id": 15,
+    "name": "Just Chatting",
+    "slug": "just-chatting"
+   },
+   "channel": {
+    "id": 1772249,
+    "slug": "destiny",
+    "username": "Destiny"
+   },
+   "duration": 25080,
+   "end_time": "2026-12-06T01:33:21Z",
+   "id": "01a2477b-cf10-75ba-bd13-93178da6e5bb",
+   "is_live": false,
+   "is_mature": false,
+   "language": "en",
+   "original_expires_at": "2027-01-04T18:33:46Z",
+   "recording_url": "",
+   "start_time": "2026-12-05T18:33:46Z",
+   "status": "public",
+   "thumbnail": {
+    "frame_ms": 12540000,
+    "src": "https://web.kick.com/api/v1/videos/01a2477b-cf10-75ba-bd13-93178da6e5bb/thumbnails/12540000.jpeg?cwt=trimmed",
+    "srcSet": ""
+   },
+   "tier": "unverified",
+   "title": "bing chilling! streamin' and memein'",
+   "viewer_count": 48476
+  },
+  {
+   "caption_language_codes": [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "pt",
+    "pl"
+   ],
+   "category": {
+    "id": 15,
+    "name": "Just Chatting",
+    "slug": "just-chatting"
+   },
+   "channel": {
+    "id": 1772249,
+    "slug": "destiny",
+    "username": "Destiny"
+   },
+   "duration": 21208,
+   "end_time": "2026-12-05T01:26:58Z",
+   "id": "01a2428a-aff8-7401-b12a-14e935710e4e",
+   "is_live": false,
+   "is_mature": false,
+   "language": "en",
+   "original_expires_at": "2027-01-03T19:31:55Z",
+   "recording_url": "",
+   "start_time": "2026-12-04T19:31:55Z",
+   "status": "public",
+   "thumbnail": {
+    "frame_ms": 10604000,
+    "src": "https://web.kick.com/api/v1/videos/01a2428a-aff8-7401-b12a-14e935710e4e/thumbnails/10604000.jpeg?cwt=trimmed",
+    "srcSet": ""
+   },
+   "tier": "unverified",
+   "title": "Supreme Court AR-15 arguments | Other memes",
+   "viewer_count": 41712
+  }
+ ],
+ "message": "Success"
+}

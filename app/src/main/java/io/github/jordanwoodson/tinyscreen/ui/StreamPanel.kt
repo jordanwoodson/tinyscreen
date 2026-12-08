@@ -466,7 +466,9 @@ fun platformPageUrl(embed: Embed): String? = when (embed.platform) {
         "https://kick.com/${Uri.encode(channel)}/clips/${Uri.encode(clip)}"
     }
     "kick" -> "https://kick.com/${embed.id}"
-    "kick-vod" -> embed.id.split('/').let { if (it.size == 2) "https://kick.com/${it[0]}/videos/${it[1]}" else null }
+    // Old Kick VOD ids no longer open on kick.com: link the new one when it is known
+    "kick-vod" -> io.github.jordanwoodson.tinyscreen.stream.resolvers.KickVodResolver.currentEmbedId(embed.id).split('/')
+        .let { if (it.size == 2) "https://kick.com/${it[0]}/videos/${it[1]}" else null }
     "twitch" -> "https://www.twitch.tv/${embed.id}"
     "twitch-vod" -> "https://www.twitch.tv/videos/${embed.id}"
     "twitch-clip" -> "https://clips.twitch.tv/${embed.id}"

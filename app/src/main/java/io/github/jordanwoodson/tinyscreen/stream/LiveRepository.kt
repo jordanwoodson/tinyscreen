@@ -3,6 +3,7 @@ package io.github.jordanwoodson.tinyscreen.stream
 import android.content.Context
 import android.util.Log
 import io.github.jordanwoodson.tinyscreen.net.Http
+import io.github.jordanwoodson.tinyscreen.stream.resolvers.KickVodResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -199,7 +200,7 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             T_HOSTING -> HostUpdate((data as? JsonObject)?.let { json.decodeFromJsonElement(Hosting.serializer(), it) })
             T_EMBEDS -> EmbedsUpdate(json.decodeFromJsonElement(ListSerializer(TopEmbed.serializer()), data).sortedByDescending { it.count })
             T_BANNED -> BannedUpdate(json.decodeFromJsonElement(ListSerializer(BannedEmbed.serializer()), data))
-            T_VODS -> VodsUpdate(json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data))
+            T_VODS -> VodsUpdate(json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data).map { it.withCurrentKickId() })
             T_VIDEOS -> VideosUpdate(json.decodeFromJsonElement(ListSerializer(LatestVod.serializer()), data))
             else -> null
         }
@@ -222,6 +223,7 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             is BannedUpdate -> _banned.value = value.value
             is VodsUpdate -> {
                 _vods.value = value.value
+                KickVodResolver.learnFromFeed(value.value)
                 _latestVod.value = value.value.firstOrNull()
             }
             is VideosUpdate -> _videos.value = value.value

@@ -182,12 +182,8 @@ fun PlatformChatPager(
     val found by model.found.collectAsState()
     val vodStartMs = remember(content, vods) {
         val embed = (content as? io.github.jordanwoodson.tinyscreen.ui.Content.Embedded)?.embed ?: return@remember null
-        val match = vods.firstOrNull { vod ->
-            !vod.inProgress && (
-                (vod.id != null && embed.matches(vod.platform ?: "youtube", vod.id)) ||
-                    vod.embedUrl?.let { LinkParser.parse(it) }?.matches(embed.platform, embed.id) == true
-                )
-        }
+        // A Kick VOD may be open under its old id or its new one
+        val match = vods.firstOrNull { vod -> !vod.inProgress && vod.plays(embed) }
         Times.parse(match?.streamStartTime)?.toEpochMilli()
     }
     val isDark = LocalIsDarkTheme.current

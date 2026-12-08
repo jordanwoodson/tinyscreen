@@ -2,6 +2,7 @@ package io.github.jordanwoodson.tinyscreen.stream
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -109,9 +110,53 @@ data class LatestVod(
     val url: String? = null,
     val embedUrl: String? = null,
     val publishDate: String? = null,
+    /** The feed's own `embedUrl` when [withCurrentKickId] replaced it: a Kick VOD's old id. */
+    @Transient val previousEmbedUrl: String? = null,
 ) {
     /** Still being streamed: there's nothing to go back and watch yet. */
     val inProgress: Boolean get() = streamStartTime != null && streamStartTime == streamEndTime
+
+    /**
+     * Kick gave its VODs new ids in December 2026 and no longer answers for the old ones. The feed's
+     * `embedUrl` still names the old id; its `url` (`https://kick.com/Destiny/videos/<new id>`) has
+     * the new one, which this puts in [embedUrl] so lists, links and the player use it.
+     */
+    fun withCurrentKickId(): LatestVod {
+        if (platform != "kick") return this
+        val current = kickVodEmbed(url) ?: return this
+        val currentUrl = "/bigscreen" + current.hash
+        if (currentUrl == embedUrl) return this
+        return copy(embedUrl = currentUrl, previousEmbedUrl = previousEmbedUrl ?: embedUrl)
+    }
+
+    /** Whether [embed] plays this video: by the feed's id, its bigscreen link or, for Kick, its old or new id. */
+    fun plays(embed: Embed): Boolean {
+        if (id != null && embed.matches(platform ?: "youtube", id)) return true
+        val links = listOfNotNull(embedUrl, previousEmbedUrl).mapNotNull { LinkParser.parse(it) }
+        if (embed.platform != "kick-vod") return links.any { it.matches(embed.platform, embed.id) }
+        // A Kick VOD's id is unique without its channel, which old links leave out
+        val vodId = embed.id.substringAfterLast('/')
+        return links.any { it.platform == "kick-vod" && it.id.substringAfterLast('/').equals(vodId, ignoreCase = true) }
+    }
+}
+
+private val kickVodUrl = Regex("""^https?://(?:www\.)?kick\.com/([\w-]{3,64})/videos/([\da-fA-F-]{36})/?(?:[?#].*)?$""")
+
+/** `https://kick.com/<channel>/videos/<id>` as a kick-vod embed. */
+internal fun kickVodEmbed(url: String?): Embed? {
+    val m = kickVodUrl.matchEntire(url?.trim() ?: return null) ?: return null
+    return Embed("kick-vod", "${m.groupValues[1]}/${m.groupValues[2]}").takeIf { Embed.isValidId(it.platform, it.id) }
+}
+
+/** Old Kick VOD id (lower case) → new id, for the Kick VODs in a feed list. */
+fun List<LatestVod>.kickVodIdChanges(): Map<String, String> = buildMap {
+    for (vod in this@kickVodIdChanges) {
+        if (vod.platform != "kick") continue
+        val current = kickVodEmbed(vod.url)?.id?.substringAfterLast('/') ?: continue
+        val old = (vod.previousEmbedUrl ?: vod.embedUrl)?.substringAfter('#', "")?.let { Embed.fromHash("#$it") }
+            ?.takeIf { it.platform == "kick-vod" }?.id?.substringAfterLast('/')
+        listOfNotNull(old, vod.id).filterNot { it.equals(current, ignoreCase = true) }.forEach { put(it.lowercase(), current) }
+    }
 }
 
 object Times {
