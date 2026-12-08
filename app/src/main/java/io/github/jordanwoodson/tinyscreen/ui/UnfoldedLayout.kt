@@ -109,7 +109,8 @@ private enum class UnfoldedPart { Stream, Details, DetailsBackdrop, Handle, Chat
  * - [ScreenLayout.Stacked] puts the video across the full width with the stream's details and chat
  *   side by side under it.
  * - [ScreenLayout.Beside] runs chat down one side at a width you can drag, with the details filling
- *   the room under the video.
+ *   the room under the video. With [detailsFitContent] the details are only as tall as they need and
+ *   the video takes the rest of the column, letterboxed, rather than leaving it empty.
  *
  * Half open, the same two layouts divide at the [fold] instead, so nothing lies across the bend:
  * the video stands above it with chat on the half lying flat, or chat takes the facing page.
@@ -127,7 +128,8 @@ internal fun UnfoldedLayout(
     onChatWidth: (Float) -> Unit,
     detailsWidthFraction: Float = DETAILS_SHARE,
     videoHeightRatio: Float = 9f / 16f,
-    compactDetails: Boolean = false,
+    /** The details have no browse pane to fill the column with, so they take only their own height. */
+    detailsFitContent: Boolean = false,
     stream: @Composable (Modifier) -> Unit,
     /** Badges, title, buttons and top embeds; null in Cinema Mode. */
     details: (@Composable (Modifier) -> Unit)?,
@@ -209,6 +211,7 @@ internal fun UnfoldedLayout(
             val handleWidth = if (handle != null) ChatHandleGutter.roundToPx() else 0
 
             // Where each pane goes, in this layout's own coordinates
+            var fittedDetails: Pair<Placeable, IntOffset>? = null
             val videoBox: IntRect
             val detailsBox: IntRect
             val chatBox: IntRect
@@ -221,14 +224,29 @@ internal fun UnfoldedLayout(
                         .coerceIn(minChat, (width - MIN_VIDEO_WIDTH.roundToPx() - handleWidth).coerceAtLeast(minChat))
                 }
                 val columnWidth = (width - chatWidth - handleWidth).coerceAtLeast(0)
-                // Without the details the column is the video's alone, centred like a player
-                val minDetails = (if (compactDetails) MIN_COMPACT_DETAILS_HEIGHT else MIN_DETAILS_HEIGHT).roundToPx()
-                val videoHeight = if (detailsPart == null) {
-                    height
-                } else {
-                    (columnWidth * videoHeightRatio).roundToInt().coerceAtMost((height - minDetails).coerceAtLeast(0))
-                }
                 val columnX = if (chatOnLeft) chatWidth + handleWidth else 0
+                // Without the details the column is the video's alone, centred like a player
+                val minDetails = (if (detailsFitContent) MIN_COMPACT_DETAILS_HEIGHT else MIN_DETAILS_HEIGHT).roundToPx()
+                val atRatio = besideVideoHeight(columnWidth, height, videoHeightRatio, minDetails)
+                val videoHeight = when {
+                    detailsPart == null -> height
+                    detailsFitContent -> {
+                        // Measured here, at the height it needs, so the video can grow into the rest
+                        val most = IntRect(columnX, atRatio, columnX + columnWidth, height)
+                        val clear = clearOfCutouts(most.translate(origin), cutouts)
+                        val placeable = detailsPart.measure(
+                            Constraints(
+                                minWidth = (columnWidth - clear.left - clear.right).coerceAtLeast(0),
+                                maxWidth = (columnWidth - clear.left - clear.right).coerceAtLeast(0),
+                                maxHeight = (most.height - clear.top - clear.bottom).coerceAtLeast(0),
+                            ),
+                        )
+                        val taken = placeable.height + clear.top + clear.bottom
+                        fittedDetails = placeable to IntOffset(columnX + clear.left, height - clear.bottom - placeable.height)
+                        besideVideoHeight(columnWidth, height, videoHeightRatio, minDetails, detailsContentHeight = taken)
+                    }
+                    else -> atRatio
+                }
                 val chatX = if (chatOnLeft) 0 else columnWidth + handleWidth
                 videoBox = IntRect(columnX, 0, columnX + columnWidth, videoHeight)
                 detailsBox = IntRect(columnX, videoHeight, columnX + columnWidth, height)
@@ -270,7 +288,7 @@ internal fun UnfoldedLayout(
             val detailsBackdrop = part(UnfoldedPart.DetailsBackdrop)?.takeIf { detailsPart != null }
                 ?.measure(Constraints.fixed(detailsBox.width, detailsBox.height))
             val chatBackdrop = part(UnfoldedPart.ChatBackdrop)?.measure(Constraints.fixed(chatBox.width, chatBox.height))
-            val info = detailsPart?.measureClear(detailsBox)
+            val info = fittedDetails ?: detailsPart?.measureClear(detailsBox)
             val chatPanel = chatPart.measureClear(chatBox)
             layout(width, height) {
                 video.place(videoBox.topLeft)

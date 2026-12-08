@@ -680,7 +680,7 @@ private fun MainScreen(
                     },
                     detailsWidthFraction = unfoldedUi.detailsWidthFraction,
                     videoHeightRatio = unfoldedUi.videoHeight.heightOverWidth,
-                    compactDetails = !unfoldedUi.showBrowsePane,
+                    detailsFitContent = !unfoldedUi.showBrowsePane,
                     stream = { stream(it, StreamSlot(fullscreen = fullscreen)) },
                     details = if (cinema) {
                         null

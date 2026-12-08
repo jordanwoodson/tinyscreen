@@ -6,6 +6,7 @@ import io.github.jordanwoodson.tinyscreen.ui.EdgeInsets
 import io.github.jordanwoodson.tinyscreen.ui.Fold
 import io.github.jordanwoodson.tinyscreen.ui.ScreenLayout
 import io.github.jordanwoodson.tinyscreen.ui.WindowShape
+import io.github.jordanwoodson.tinyscreen.ui.besideVideoHeight
 import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
 import io.github.jordanwoodson.tinyscreen.ui.computePortraitLayout
 import io.github.jordanwoodson.tinyscreen.ui.shelfCardColumns
@@ -265,5 +266,22 @@ class WindowLayoutTest {
         assertEquals(4, shelfCardColumns(800.dp))
         assertEquals(6, shelfCardColumns(1000.dp))
         for (width in 300..1400 step 20) assertEquals(0, 12 % shelfCardColumns(width.dp))
+    }
+
+    @Test
+    fun `without the browse pane the video takes the column the details don't use`() {
+        // The inner screen's video column beside a 50% chat: about 1030 x 2000 px
+        val width = 1030
+        val height = 2000
+        val minDetails = 343
+        // With the browse pane the video keeps its ratio and the details fill the rest
+        assertEquals(464, besideVideoHeight(width, height, 0.45f, minDetails))
+        assertEquals(579, besideVideoHeight(width, height, 9f / 16f, minDetails))
+        // Details only as tall as their content: the video grows down to them, so nothing is left empty
+        assertEquals(height - 420, besideVideoHeight(width, height, 0.45f, minDetails, detailsContentHeight = 420))
+        // Details taller than what the ratio leaves keep the video at its ratio, never smaller
+        assertEquals(464, besideVideoHeight(width, height, 0.45f, minDetails, detailsContentHeight = 1800))
+        // A short column still leaves the details their minimum
+        assertEquals(500 - minDetails, besideVideoHeight(width, 500, 9f / 16f, minDetails))
     }
 }

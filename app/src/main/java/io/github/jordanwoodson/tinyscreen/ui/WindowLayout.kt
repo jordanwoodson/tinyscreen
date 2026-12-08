@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /**
  * A fold the window is bent along: the device is half open, so the two sides face different ways.
@@ -67,6 +68,24 @@ enum class ScreenLayout {
 
     /** Unfolded: chat down one side, the video and the stream's details down the other. */
     Beside,
+}
+
+/**
+ * The video's height in the side-by-side layout's video column, [columnWidth] by [height] pixels; the
+ * stream details take the rest of the column under it. The video gets [videoHeightRatio] of the width
+ * while leaving the details at least [minDetailsHeight]. Given [detailsContentHeight] (the details
+ * without the browse pane, which are only as tall as their content), the video also takes what the
+ * details don't use, letterboxed, so the column has no empty space at the bottom.
+ */
+fun besideVideoHeight(
+    columnWidth: Int,
+    height: Int,
+    videoHeightRatio: Float,
+    minDetailsHeight: Int,
+    detailsContentHeight: Int? = null,
+): Int {
+    val atRatio = (columnWidth * videoHeightRatio).roundToInt().coerceAtMost((height - minDetailsHeight).coerceAtLeast(0))
+    return if (detailsContentHeight == null) atRatio else maxOf(atRatio, height - detailsContentHeight)
 }
 
 /** How far to pull each of a pane's edges in, in pixels. */
