@@ -114,7 +114,7 @@ private enum class UnfoldedPart { Stream, Details, DetailsBackdrop, Handle, Chat
  *
  * Half open, the same two layouts divide at the [fold] instead, so nothing lies across the bend:
  * the video stands above it with chat on the half lying flat, or chat takes the facing page.
- * [immersive] gives the video the whole window.
+ * [immersive] gives the video the whole window, and [chatOnly] gives chat all of it instead.
  */
 @Composable
 internal fun UnfoldedLayout(
@@ -123,6 +123,8 @@ internal fun UnfoldedLayout(
     /** Camera cutouts in window pixels. */
     cutouts: List<IntRect>,
     immersive: Boolean,
+    /** The video put away (still loaded, at no size) and chat across the whole window. */
+    chatOnly: Boolean = false,
     chatOnLeft: Boolean,
     chatWidthFraction: Float,
     onChatWidth: (Float) -> Unit,
@@ -139,6 +141,7 @@ internal fun UnfoldedLayout(
     modifier: Modifier = Modifier,
 ) {
     val beside = layout == ScreenLayout.Beside
+    val chatAlone = chatOnly && !immersive
     // Keyed, so a width saved before the settings finished loading isn't kept over the stored one
     var dragFraction by remember(chatWidthFraction) { mutableFloatStateOf(chatWidthFraction) }
     var totalWidth by remember { mutableIntStateOf(0) }
@@ -157,8 +160,8 @@ internal fun UnfoldedLayout(
         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
     }
     Column(modifier.fillMaxSize().background(if (immersive) Color.Black else scheme.background).then(insets)) {
-        // The video sits right under the status bar, on black like the player itself
-        if (!immersive) Spacer(Modifier.fillMaxWidth().background(Color.Black).windowInsetsTopHeight(WindowInsets.statusBars))
+        // The video sits right under the status bar, on black like the player itself; chat alone has its own surface there
+        if (!immersive) Spacer(Modifier.fillMaxWidth().background(if (chatAlone) scheme.surfaceContainerLow else Color.Black).windowInsetsTopHeight(WindowInsets.statusBars))
         // A plain Layout rather than BoxWithConstraints, which composes in a separate composition that
         // the stream and chat slots can't move into
         Layout(
@@ -170,9 +173,9 @@ internal fun UnfoldedLayout(
                     // What shows where a pane has moved out from under the camera
                     Box(Modifier.layoutId(UnfoldedPart.DetailsBackdrop).background(scheme.surfaceContainerLow))
                     Box(Modifier.layoutId(UnfoldedPart.ChatBackdrop).background(scheme.surfaceContainerLow))
-                    details?.let { it(Modifier.layoutId(UnfoldedPart.Details)) }
+                    if (!chatAlone) details?.let { it(Modifier.layoutId(UnfoldedPart.Details)) }
                     // Half open, the hinge is the divider
-                    if (beside && fold == null) {
+                    if (beside && fold == null && !chatAlone) {
                         ChatWidthHandle(
                             fraction = dragFraction,
                             onDrag = { delta ->
@@ -215,7 +218,12 @@ internal fun UnfoldedLayout(
             val videoBox: IntRect
             val detailsBox: IntRect
             val chatBox: IntRect
-            if (beside) {
+            if (chatAlone) {
+                // The video keeps playing as sound, measured at no size so it comes back where it was
+                videoBox = IntRect(0, 0, 0, 0)
+                detailsBox = IntRect(0, 0, 0, 0)
+                chatBox = IntRect(0, 0, width, height)
+            } else if (beside) {
                 val minChat = MIN_CHAT_WIDTH.roundToPx()
                 val foldX = fold?.takeIf { !it.horizontal }?.let { it.position - origin.x }
                 val chatWidth = when {
@@ -253,11 +261,10 @@ internal fun UnfoldedLayout(
                 chatBox = IntRect(chatX, 0, chatX + chatWidth, height)
             } else {
                 val foldY = fold?.takeIf { it.horizontal }?.let { it.position - origin.y }
-                // The whole width at the chosen ratio, or everything above the fold. The keyboard takes its height
-                // from the video rather than squeezing chat down to its input.
-                val videoHeight = (foldY ?: (width * videoHeightRatio).roundToInt())
-                    .coerceAtMost((height - MIN_CHAT_HEIGHT.roundToPx()).coerceAtLeast(0))
-                    .coerceAtLeast(0)
+                // The whole width at the chosen ratio, or everything above the fold. Flat, the keyboard takes its
+                // height from the video rather than squeezing chat down to its input; half open, the split stays
+                // at the hinge so chat never climbs onto the standing half, and the lower pane gives way instead.
+                val videoHeight = stackedVideoHeight(foldY, width, height, videoHeightRatio, MIN_CHAT_HEIGHT.roundToPx())
                 val detailsWidth = if (detailsPart == null) {
                     0
                 } else {

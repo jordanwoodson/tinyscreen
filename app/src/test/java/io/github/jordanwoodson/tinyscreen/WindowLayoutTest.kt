@@ -10,6 +10,7 @@ import io.github.jordanwoodson.tinyscreen.ui.besideVideoHeight
 import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
 import io.github.jordanwoodson.tinyscreen.ui.computePortraitLayout
 import io.github.jordanwoodson.tinyscreen.ui.shelfCardColumns
+import io.github.jordanwoodson.tinyscreen.ui.stackedVideoHeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,7 +29,7 @@ class WindowLayoutTest {
         assertEquals(ScreenLayout.Landscape, WindowShape(960, 443).layout(chatBeside = false))
         // The unfolded setting is about the inner screen only
         assertEquals(ScreenLayout.Portrait, cover.layout(chatBeside = true))
-        assertFalse(cover.canChooseUnfolded)
+        assertFalse(cover.canChooseUnfolded())
     }
 
     @Test
@@ -36,7 +37,7 @@ class WindowLayoutTest {
         for (shape in listOf(inner, innerTurned)) {
             assertEquals(ScreenLayout.Stacked, shape.layout(chatBeside = false))
             assertEquals(ScreenLayout.Beside, shape.layout(chatBeside = true))
-            assertTrue(shape.canChooseUnfolded)
+            assertTrue(shape.canChooseUnfolded())
         }
     }
 
@@ -45,11 +46,38 @@ class WindowLayoutTest {
         val tabletop = innerTurned.copy(fold = Fold(horizontal = true, position = 1038))
         assertEquals(ScreenLayout.Stacked, tabletop.layout(chatBeside = true))
         assertTrue(tabletop.tabletop)
-        assertFalse(tabletop.canChooseUnfolded)
+        assertFalse(tabletop.canChooseUnfolded())
 
         val book = inner.copy(fold = Fold(horizontal = false, position = 1038))
         assertEquals(ScreenLayout.Beside, book.layout(chatBeside = false))
         assertFalse(book.tabletop)
+    }
+
+    @Test
+    fun `chat under the video needs room below the chosen video height, between the system bars`() {
+        // The inner screen with its status bar and gesture handle
+        val flat = inner.copy(barsDp = 64)
+        assertTrue(flat.stackedFits(0.45f))
+        assertTrue(flat.stackedFits(9f / 16f))
+        // A large video leaves chat too little under it, so chat goes beside
+        assertFalse(flat.stackedFits(0.68f))
+        assertFalse(flat.canChooseUnfolded(0.68f))
+        assertEquals(ScreenLayout.Beside, flat.layout(chatBeside = false, videoHeightRatio = 0.68f))
+        assertEquals(ScreenLayout.Stacked, flat.layout(chatBeside = false, videoHeightRatio = 0.45f))
+        // The bars count: without them the same video fits
+        assertTrue(inner.stackedFits(0.68f))
+    }
+
+    @Test
+    fun `half open, the video ends at the hinge even when the keyboard leaves chat little room`() {
+        val minChat = 840
+        // Keyboard up: 1100px left, chat's minimum would push the video's bottom above the hinge
+        assertEquals(1038, stackedVideoHeight(foldY = 1038, width = 2152, height = 1100, ratio = 9f / 16f, minChat = minChat))
+        // Never past the window
+        assertEquals(900, stackedVideoHeight(foldY = 1038, width = 2152, height = 900, ratio = 9f / 16f, minChat = minChat))
+        // Flat, the video gives way to chat instead
+        assertEquals(260, stackedVideoHeight(foldY = null, width = 2076, height = 1100, ratio = 9f / 16f, minChat = minChat))
+        assertEquals(1168, stackedVideoHeight(foldY = null, width = 2076, height = 2100, ratio = 9f / 16f, minChat = minChat))
     }
 
     @Test
@@ -62,7 +90,7 @@ class WindowLayoutTest {
     fun `a wide tablet has no room for chat under a full-width video`() {
         val tablet = WindowShape(widthDp = 1280, heightDp = 800)
         assertEquals(ScreenLayout.Beside, tablet.layout(chatBeside = false))
-        assertFalse(tablet.canChooseUnfolded)
+        assertFalse(tablet.canChooseUnfolded())
     }
 
     @Test

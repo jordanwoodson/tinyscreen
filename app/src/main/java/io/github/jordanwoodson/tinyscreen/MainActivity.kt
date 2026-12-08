@@ -258,6 +258,8 @@ class MainActivity : ComponentActivity(), HostActions {
             graph.player.pause()
             graph.ttsPlayer.stop()
         }
+        // Fullscreen is kept for a return from PiP, not for the next time the app is opened
+        if (pipDismissed) immersive = false
         // A web player has no media notification to stop it from, so it never plays in the background
         if (!isInPictureInPictureMode && !isChangingConfigurations) webEmbed.onBackground()
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -280,6 +282,9 @@ class MainActivity : ComponentActivity(), HostActions {
     private fun updateWindowState(config: Configuration) {
         val bounds = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this).bounds
         val density = resources.displayMetrics.density
+        // Hidden or not, so the layout doesn't change on going fullscreen or propping the phone open
+        val bars = windowManager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars())
         val shape = WindowShape(
             widthDp = (bounds.width() / density).toInt(),
             heightDp = (bounds.height() / density).toInt(),
@@ -289,10 +294,13 @@ class MainActivity : ComponentActivity(), HostActions {
                 if (horizontal) WindowShape.foldAt(true, hinge.bounds.top, hinge.bounds.bottom, bounds.height())
                 else WindowShape.foldAt(false, hinge.bounds.left, hinge.bounds.right, bounds.width())
             },
+            barsDp = ((bars.top + bars.bottom) / density).toInt(),
         )
         windowShape.value = shape
-        // Folding shut, or into a split screen, leaves the phone layouts: fullscreen there is landscape
-        if (!shape.large || isInPictureInPictureMode) immersive = false
+        // Folding shut, or into a split screen, leaves the phone layouts: fullscreen there is landscape.
+        // Picture-in-picture is small too, but coming back from it, the video has the screen again as before.
+        val aroundPip = isInPictureInPictureMode || System.currentTimeMillis() - leftPipAt < 1_500L
+        if (!shape.large && !aroundPip) immersive = false
         val phoneLandscape = !shape.large && shape.widthDp > shape.heightDp
         canFullscreenState.value = if (shape.large) !isInPictureInPictureMode else canRotate(config)
         isFullscreen.value = if (shape.large) immersive else phoneLandscape && canRotate(config)

@@ -405,7 +405,10 @@ private fun MainScreen(
     var emoteTrayOpen by remember { mutableStateOf(false) }
     val normalUi = settings.normalUi
     val unfoldedUi = settings.unfoldedUi
-    val layout = shape.layout(chatBeside = unfoldedUi.arrangement == UnfoldedArrangement.Beside)
+    val layout = shape.layout(
+        chatBeside = unfoldedUi.arrangement == UnfoldedArrangement.Beside,
+        videoHeightRatio = unfoldedUi.videoHeight.heightOverWidth,
+    )
     val isUnfolded = layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside
     val activeChatDensity = if (isUnfolded) unfoldedUi.chatDensity else normalUi.chatDensity
 
@@ -444,7 +447,8 @@ private fun MainScreen(
     BackHandler(enabled = !overlayOpen && drawer.isOpen) { scope.launch { drawer.close() } }
     // In split-screen Android ignores the request to turn, so Back has to leave as usual
     BackHandler(enabled = !overlayOpen && fullscreen && !drawer.isOpen) { host.setFullscreen(false) }
-    BackHandler(enabled = !overlayOpen && chatOnly && layout == ScreenLayout.Portrait) { chatOnly = false }
+    // Registered last so it wins, but not over the open drawer, which Back closes first
+    BackHandler(enabled = !overlayOpen && chatOnly && !fullscreen && !drawer.isOpen) { chatOnly = false }
 
     val openEmbed: (Embed) -> Unit = remember(vm) { { embed -> vm.setEmbed(embed); chatOnly = false } }
 
@@ -582,7 +586,7 @@ private fun MainScreen(
     )
 
     val isDark = LocalIsDarkTheme.current
-    val topIsVideo = !overlayOpen && !inPip && !fullscreen && !(layout == ScreenLayout.Portrait && chatOnly) && !drawer.isOpen
+    val topIsVideo = !overlayOpen && !inPip && !fullscreen && !chatOnly && !drawer.isOpen
     val lightStatusBar = !isDark && !topIsVideo && !fullscreen && !inPip
     val lightNavBar = !isDark && !fullscreen && !inPip
     SideEffect {
@@ -639,7 +643,7 @@ private fun MainScreen(
                         },
                     )
                     // Half open, the fold decides; flat, it's a choice between a bigger video and more chat
-                    if (shape.canChooseUnfolded) {
+                    if (shape.canChooseUnfolded(unfoldedUi.videoHeight.heightOverWidth)) {
                         add(
                             if (layout == ScreenLayout.Beside) {
                                 ChatBarItem("Chat under video", Icons.Filled.ViewAgenda) {
@@ -664,12 +668,15 @@ private fun MainScreen(
                             }
                         },
                     )
+                    add(chatOnlyItem(chatOnly) { chatOnly = it })
                 }
                 val bar = ChatBar(
                     onMenu = openMenu,
                     onReconnect = reconnect,
                     items = items,
                     dgg = dggHeader,
+                    // With the video put away, the way back stays on the strip
+                    quickAction = if (chatOnly) chatOnlyItem(true, quickAction = true) { chatOnly = it } else null,
                     barAtBottom = unfoldedUi.chatBarPosition == ChatBarPosition.Bottom,
                     showInlineActions = unfoldedUi.showInlineChatActions,
                 )
@@ -678,6 +685,7 @@ private fun MainScreen(
                     fold = shape.fold,
                     cutouts = activity.cutouts.value.map { IntRect(it.left, it.top, it.right, it.bottom) },
                     immersive = fullscreen,
+                    chatOnly = chatOnly,
                     chatOnLeft = unfoldedUi.chatSide == ChatSide.Left,
                     chatWidthFraction = unfoldedUi.chatWidthFraction,
                     onChatWidth = { f ->
@@ -744,6 +752,8 @@ private fun MainScreen(
                         }
                     },
                     onLayoutPresets = { layoutSheetOpen = true },
+                    chatOnly = chatOnly,
+                    onChatOnly = { chatOnly = it },
                     onMenu = openMenu,
                     onReconnect = reconnect,
                     dgg = dggHeader,
@@ -817,16 +827,9 @@ private fun PortraitLayout(
         add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
         // Cinema Mode hides the stream details, which chat-only mode has already put away
         if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
-        add(
-            if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { onChatOnly(false) }
-            else ChatBarItem("Chat only", Icons.Filled.TvOff) { onChatOnly(true) },
-        )
+        add(chatOnlyItem(chatOnly, onChatOnly = onChatOnly))
     }
-    val quickToggle = if (chatOnly) {
-        ChatBarItem("Show video", Icons.Filled.SmartDisplay, checked = true) { onChatOnly(false) }
-    } else {
-        ChatBarItem("Chat only", Icons.Filled.TvOff, checked = false) { onChatOnly(true) }
-    }
+    val quickToggle = chatOnlyItem(chatOnly, quickAction = true, onChatOnly = onChatOnly)
     val bar = ChatBar(
         onMenu = onMenu,
         onReconnect = onReconnect,
@@ -1213,6 +1216,8 @@ private fun LandscapeLayout(
     settings: AppSettings,
     onCinema: () -> Unit,
     onLayoutPresets: () -> Unit,
+    chatOnly: Boolean,
+    onChatOnly: (Boolean) -> Unit,
     onMenu: () -> Unit,
     onReconnect: (() -> Unit)?,
     dgg: DggHeaderActions,
@@ -1223,7 +1228,8 @@ private fun LandscapeLayout(
     val activity = LocalContext.current as MainActivity
     val graph = (activity.application as TinyscreenApp).graph
     val normalUi = settings.normalUi
-    val chatVisible = normalUi.landscapeChatVisible
+    // Chat only shows chat whether or not it was hidden beside the video
+    val chatVisible = normalUi.landscapeChatVisible || chatOnly
     val chatOnLeft = normalUi.landscapeChatSide == ChatSide.Left
     val toggleChat = {
         graph.settings.launchUpdate(graph.scope) {
@@ -1250,17 +1256,21 @@ private fun LandscapeLayout(
         items = buildList {
             add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
             // Only where it changes something: a phone held sideways has no stream details to hide
-            if (tall) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = normalUi.landscapeCinema, onClick = onCinema))
-            add(
-                ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) {
-                    graph.settings.launchUpdate(graph.scope) {
-                        val nextSide = if (it.normalUi.landscapeChatSide == ChatSide.Left) ChatSide.Right else ChatSide.Left
-                        it.copy(normalUi = it.normalUi.copy(landscapeChatSide = nextSide))
-                    }
-                },
-            )
-            add(ChatBarItem("Hide chat", Icons.Filled.Close, onClick = toggleChat))
+            if (tall && !chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = normalUi.landscapeCinema, onClick = onCinema))
+            if (!chatOnly) {
+                add(
+                    ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) {
+                        graph.settings.launchUpdate(graph.scope) {
+                            val nextSide = if (it.normalUi.landscapeChatSide == ChatSide.Left) ChatSide.Right else ChatSide.Left
+                            it.copy(normalUi = it.normalUi.copy(landscapeChatSide = nextSide))
+                        }
+                    },
+                )
+            }
+            add(chatOnlyItem(chatOnly, onChatOnly = onChatOnly))
+            if (!chatOnly) add(ChatBarItem("Hide chat", Icons.Filled.Close, onClick = toggleChat))
         },
+        quickAction = if (chatOnly) chatOnlyItem(true, quickAction = true, onChatOnly = onChatOnly) else null,
         dgg = dgg,
         // On a phone sideways with the keyboard up, reclaiming the tab strip keeps messages visible
         hideStrip = imeVisible && !tall,
@@ -1280,15 +1290,17 @@ private fun LandscapeLayout(
                     }
                 }
                 if (chatVisible) {
-                    ChatWidthHandle(
-                        fraction = dragFraction,
-                        onDrag = { delta ->
-                            if (totalWidth > 0) resizeBy((if (chatOnLeft) delta else -delta) / totalWidth)
-                        },
-                        onDragStopped = { saveWidth() },
-                        onStep = { resizeBy(it); saveWidth() },
-                        modifier = Modifier.layoutId(LandscapePart.Handle),
-                    )
+                    if (!chatOnly) {
+                        ChatWidthHandle(
+                            fraction = dragFraction,
+                            onDrag = { delta ->
+                                if (totalWidth > 0) resizeBy((if (chatOnLeft) delta else -delta) / totalWidth)
+                            },
+                            onDragStopped = { saveWidth() },
+                            onStep = { resizeBy(it); saveWidth() },
+                            modifier = Modifier.layoutId(LandscapePart.Handle),
+                        )
+                    }
                     Column(
                         Modifier
                             .layoutId(LandscapePart.Chat)
@@ -1316,10 +1328,11 @@ private fun LandscapeLayout(
             val handle = part(LandscapePart.Handle)?.measure(Constraints.fixedHeight(height))
             val handleWidth = if (handle != null) ChatHandleGutter.roundToPx() else 0
             val minChat = 260.dp.roundToPx()
-            val chatWidth = if (handle == null) {
-                0
-            } else {
-                (width * dragFraction).roundToInt().coerceIn(minChat, (width - 300.dp.roundToPx()).coerceAtLeast(minChat))
+            val chatWidth = when {
+                // The video stays loaded at no size, so it plays on as sound and comes back where it was
+                chatOnly -> width
+                part(LandscapePart.Chat) == null -> 0
+                else -> (width * dragFraction).roundToInt().coerceIn(minChat, (width - 300.dp.roundToPx()).coerceAtLeast(minChat))
             }
             val chatPanel = part(LandscapePart.Chat)?.measure(Constraints.fixed(chatWidth, height))
             val hidden = part(LandscapePart.Hidden)?.measure(constraints)
@@ -1341,6 +1354,11 @@ private fun LandscapeLayout(
 }
 
 private enum class LandscapePart { Stream, Handle, Chat, Hidden }
+
+/** Puts the video away for chat alone, or brings it back: the same switch in every layout. */
+private fun chatOnlyItem(chatOnly: Boolean, quickAction: Boolean = false, onChatOnly: (Boolean) -> Unit): ChatBarItem =
+    if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay, checked = quickAction) { onChatOnly(false) }
+    else ChatBarItem("Chat only", Icons.Filled.TvOff) { onChatOnly(true) }
 
 @Composable
 private fun FloatingBarButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {

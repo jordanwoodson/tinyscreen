@@ -15,34 +15,43 @@ import kotlin.math.roundToInt
  */
 data class Fold(val horizontal: Boolean, val position: Int)
 
-/** The app window: its size, and the fold across it while the device is half open. */
-data class WindowShape(val widthDp: Int = 0, val heightDp: Int = 0, val fold: Fold? = null) {
+/**
+ * The app window: its size, and the fold across it while the device is half open. [barsDp] is the
+ * height the status and navigation bars take from it, hidden or not.
+ */
+data class WindowShape(val widthDp: Int = 0, val heightDp: Int = 0, val fold: Fold? = null, val barsDp: Int = 0) {
     /**
      * Room for the unfolded layouts: a foldable's inner screen or a tablet, not a phone or one side
      * of a split screen.
      */
     val large: Boolean get() = minOf(widthDp, heightDp) >= LARGE_MIN_DP
 
-    /** A 16:9 video across the full width still leaves chat enough height beneath it. */
-    val stackedFits: Boolean get() = heightDp - widthDp * 9 / 16 >= STACKED_MIN_BELOW_DP
+    /**
+     * A full-width video at [videoHeightRatio] (height over width) still leaves chat enough of the
+     * height between the system bars beneath it.
+     */
+    fun stackedFits(videoHeightRatio: Float = DEFAULT_RATIO): Boolean =
+        heightDp - barsDp - widthDp * videoHeightRatio >= STACKED_MIN_BELOW_DP
 
     /** Flat and roomy either way, so which unfolded layout to use is the user's choice. */
-    val canChooseUnfolded: Boolean get() = large && fold == null && stackedFits
+    fun canChooseUnfolded(videoHeightRatio: Float = DEFAULT_RATIO): Boolean =
+        large && fold == null && stackedFits(videoHeightRatio)
 
     /** Propped half open like a laptop: the video stands on the upper half. */
     val tabletop: Boolean get() = large && fold?.horizontal == true
 
-    fun layout(chatBeside: Boolean): ScreenLayout = when {
+    fun layout(chatBeside: Boolean, videoHeightRatio: Float = DEFAULT_RATIO): ScreenLayout = when {
         !large -> if (widthDp > heightDp) ScreenLayout.Landscape else ScreenLayout.Portrait
         // Half open, nothing straddles the fold: video above it on a table, chat across it like a book
         fold != null -> if (fold.horizontal) ScreenLayout.Stacked else ScreenLayout.Beside
-        !stackedFits || chatBeside -> ScreenLayout.Beside
+        !stackedFits(videoHeightRatio) || chatBeside -> ScreenLayout.Beside
         else -> ScreenLayout.Stacked
     }
 
     companion object {
         const val LARGE_MIN_DP = 600
         const val STACKED_MIN_BELOW_DP = 300
+        private const val DEFAULT_RATIO = 9f / 16f
 
         /**
          * The [Fold] for a hinge at [start]..[end] along a window [extent] pixels long, or null when it
@@ -207,3 +216,12 @@ fun computePortraitLayout(
  * the switch at its other end are a hand apart.
  */
 fun Modifier.readableWidth(): Modifier = wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
+
+/**
+ * The video's height across the top of the stacked layout. Half open ([foldY] given) it ends at the
+ * hinge whatever the keyboard leaves below it; flat it's [ratio] of the width, giving way to keep
+ * [minChat] for chat.
+ */
+internal fun stackedVideoHeight(foldY: Int?, width: Int, height: Int, ratio: Float, minChat: Int): Int =
+    foldY?.coerceIn(0, height.coerceAtLeast(0))
+        ?: (width * ratio).roundToInt().coerceAtMost((height - minChat).coerceAtLeast(0)).coerceAtLeast(0)
