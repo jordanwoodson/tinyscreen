@@ -657,7 +657,8 @@ fun MessageMenuSheet(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         HorizontalDivider()
-        MenuRow("Reply") { onReply(); onDismiss() }
+        // A whisper is answered in its conversation, never in public chat
+        MenuRow(if (line.whisper) "Reply privately" else "Reply") { onReply(); onDismiss() }
         MenuRow("Copy message") {
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("Chat message", line.raw))

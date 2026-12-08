@@ -143,8 +143,8 @@ data class LineActions(
     val onEvent: (PaidEvent) -> Unit,
     /** Long-press on a message: reply, copy, spotlight. */
     val onMessageMenu: (ChatLine.User) -> Unit = {},
-    /** Swipe-right quick reply on a chat message. */
-    val onQuickReply: (String) -> Unit = {},
+    /** Swipe-right quick reply on a chat message (a whisper is answered privately). */
+    val onQuickReply: (ChatLine.User) -> Unit = {},
     /** Direct image link tapped: open in-app lightbox. */
     val onImage: ((String) -> Unit)? = null,
     /** Play or stop a donation's TTS audio clip. */
@@ -338,7 +338,7 @@ private fun UserLine(
                         if (amount > 0) drag += amount else drag = 0f
                         if (!triggered && drag > 56.dp.toPx()) {
                             triggered = true
-                            currentActions.onQuickReply(currentLine.user.nick)
+                            currentActions.onQuickReply(currentLine)
                         }
                     },
                 )

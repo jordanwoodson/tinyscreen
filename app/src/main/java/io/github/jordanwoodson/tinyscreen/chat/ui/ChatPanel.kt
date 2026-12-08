@@ -295,6 +295,9 @@ fun NativeChat(
     )
     val currentOpenEmbed by rememberUpdatedState(onOpenEmbed)
     val currentOpenUrl by rememberUpdatedState(onOpenUrl)
+    val currentOnWhispers by rememberUpdatedState(onWhispers)
+    // A whisper shown in chat is answered in its private conversation, never in the public composer
+    val replyPrivately: (String) -> Unit = { nick -> chat.openWhisper(nick); currentOnWhispers() }
     // One instance for the life of the panel, so rows don't all recompose when a message arrives
     val actions = remember {
         LineActions(
@@ -304,12 +307,16 @@ fun NativeChat(
             onReveal = chat::reveal,
             onEvent = { expandedEvent = it },
             onMessageMenu = { messageMenu = it },
-            onQuickReply = { nick ->
-                val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "$nick "
-                input = TextFieldValue(text, TextRange(text.length))
-                showEmotes = false
-                runCatching { focusRequester.requestFocus() }
-                keyboard?.show()
+            onQuickReply = { line ->
+                if (line.whisper) {
+                    replyPrivately(line.user.nick)
+                } else {
+                    val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "${line.user.nick} "
+                    input = TextFieldValue(text, TextRange(text.length))
+                    showEmotes = false
+                    runCatching { focusRequester.requestFocus() }
+                    keyboard?.show()
+                }
             },
             onImage = { lightboxUrl = it },
             onPlayTts = { graph.ttsPlayer.toggle(it) },
@@ -579,9 +586,13 @@ fun NativeChat(
             me = me,
             spotlit = line.hash.isNotEmpty() && line.hash in spotlights,
             onReply = {
-                val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "${line.user.nick} "
-                input = TextFieldValue(text, TextRange(text.length))
-                focusInput()
+                if (line.whisper) {
+                    replyPrivately(line.user.nick)
+                } else {
+                    val text = input.text.trimEnd().let { if (it.isEmpty()) "" else "$it " } + "${line.user.nick} "
+                    input = TextFieldValue(text, TextRange(text.length))
+                    focusInput()
+                }
             },
             onUser = { userSheet = line.user.nick },
             onSpotlight = { chat.spotlight(line) },
