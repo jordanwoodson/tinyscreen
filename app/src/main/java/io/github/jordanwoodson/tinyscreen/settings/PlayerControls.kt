@@ -240,6 +240,22 @@ enum class PlayerPreset(
     }
 }
 
+/** Which preset the player's current controls belong to: at most one of the two is set. */
+data class PlayerPresetMatch(val builtIn: PlayerPreset? = null, val custom: CustomPlayerPreset? = null)
+
+/**
+ * The preset to mark as selected for [config]. A saved preset that matches the whole config wins, so
+ * one saved as "a built-in plus the stats overlay" is the one shown, not the built-in it started from.
+ * Otherwise the core controls decide, built-ins first, so flipping stats or resize mid-stream keeps
+ * the preset selected.
+ */
+fun matchPlayerPreset(config: PlayerControlsConfig, customPresets: List<CustomPlayerPreset>): PlayerPresetMatch {
+    val clean = config.sanitized()
+    customPresets.firstOrNull { it.config.sanitized() == clean }?.let { return PlayerPresetMatch(custom = it) }
+    PlayerPreset.matching(config)?.let { return PlayerPresetMatch(builtIn = it) }
+    return PlayerPresetMatch(custom = customPresets.firstOrNull { config.matchesPreset(it.config) })
+}
+
 /** A user-saved named preset for player controls and gestures. */
 @Serializable
 data class CustomPlayerPreset(

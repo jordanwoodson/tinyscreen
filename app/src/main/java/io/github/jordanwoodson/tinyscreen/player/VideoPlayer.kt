@@ -21,7 +21,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -160,10 +160,20 @@ import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
 import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
+import io.github.jordanwoodson.tinyscreen.settings.matchPlayerPreset
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.flow.StateFlow
+import androidx.compose.ui.input.pointer.positionChanged
 
 private val Scrim = Color.Black.copy(alpha = 0.58f)
 private val LiveRed = Color(0xFFE53935)
@@ -173,6 +183,9 @@ private data class SeekFeedback(val left: Boolean, val text: String)
 private data class ScrubPreview(val targetMs: Long, val deltaMs: Long)
 
 private enum class DragMode { Undecided, VerticalLeft, VerticalRight, Horizontal }
+
+/** How long the "Unlock controls" pill stays after the last tap on the locked player. */
+private const val UNLOCK_HINT_MS = 4_000L
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -209,6 +222,8 @@ fun VideoPlayer(
     var seekingBar by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
     var showUnlockHint by remember { mutableStateOf(false) }
+    // Bumped by every tap on the locked player, so the unlock pill stays up while you go for it
+    var unlockHintTick by remember { mutableIntStateOf(0) }
     var holdingSpeed by remember { mutableFloatStateOf(0f) }
     var speedBeforeHold by remember { mutableFloatStateOf(1f) }
     val state = rememberPlayerUiState(holder.player, progress = controlsVisible || controlsConfig.showStatsOverlay)
@@ -226,9 +241,9 @@ fun VideoPlayer(
     val currentLocked by rememberUpdatedState(locked)
 
     LaunchedEffect(inPip) { if (inPip) locked = false }
-    LaunchedEffect(showUnlockHint) {
+    LaunchedEffect(showUnlockHint, unlockHintTick) {
         if (showUnlockHint) {
-            delay(2_500)
+            delay(UNLOCK_HINT_MS)
             showUnlockHint = false
         }
     }
@@ -307,8 +322,6 @@ fun VideoPlayer(
     val selectedQuality by holder.selectedQuality.collectAsState()
     val activeQuality by holder.activeQuality.collectAsState()
     val sleepEndsAt by holder.sleepTimerEndsAt.collectAsState()
-    val droppedFrames by holder.droppedFrames.collectAsState()
-    val bytesTransferred by holder.bytesTransferred.collectAsState()
     val playingQuality = remember(state.videoSize) { holder.playingQualityLabel() }
 
     val qualityChipLabel = remember(audioOnly, selectedQuality, activeQuality, playingQuality) {
@@ -369,6 +382,7 @@ fun VideoPlayer(
                     onTap = { offset ->
                         if (currentLocked) {
                             showUnlockHint = true
+                            unlockHintTick++
                             return@detectTapGestures
                         }
                         val cfg = currentConfig
@@ -408,15 +422,20 @@ fun VideoPlayer(
                 )
             }
             .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (currentLocked || currentInPip || !currentConfig.pinchResize) return@detectTransformGestures
-                    if (zoom > 1.12f && currentConfig.resizeMode != VideoResizeMode.Fill) {
-                        onUpdateControls { it.copy(resizeMode = VideoResizeMode.Fill) }
-                        flashStatus(VideoResizeMode.Fill.label)
-                    } else if (zoom < 0.88f && currentConfig.resizeMode != VideoResizeMode.Fit) {
-                        onUpdateControls { it.copy(resizeMode = VideoResizeMode.Fit) }
-                        flashStatus(VideoResizeMode.Fit.label)
-                    }
+                // Zoom is measured from where the pinch started, so a slow pinch switches as well as a quick one
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    val pinch = PinchResize()
+                    do {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } < 2) continue
+                        if (currentLocked || currentInPip || !currentConfig.pinchResize) continue
+                        // Two fingers on the video are a pinch, never a tap
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        val target = pinch.onZoom(event.calculateZoom(), currentConfig.resizeMode) ?: continue
+                        onUpdateControls { it.copy(resizeMode = target) }
+                        flashStatus(target.label)
+                    } while (event.changes.any { it.pressed })
                 }
             }
             .pointerInput(Unit) {
@@ -524,13 +543,11 @@ fun VideoPlayer(
 
         if (audioOnly) {
             Box(Modifier.fillMaxSize().background(Color.Black))
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Filled.Headphones, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(48.dp))
-                if (!inPip) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("Audio only", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelLarge)
-                }
-            }
+            AudioOnlyPlacard(
+                controlsShown = !inPip && !locked && (controlsVisible || !state.hasMedia),
+                inPip = inPip,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         CaptionOverlay(holder.player, Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) 60.dp else 0.dp))
@@ -541,8 +558,6 @@ fun VideoPlayer(
                 state = state,
                 audioOnly = audioOnly,
                 lowLatency = lowLatency,
-                droppedFrames = droppedFrames,
-                bytesTransferred = bytesTransferred,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(start = 8.dp, top = if (controlsVisible && !locked) 48.dp else 8.dp),
@@ -817,6 +832,68 @@ fun VideoPlayer(
     }
 }
 
+/**
+ * What stands in for the picture in audio-only mode. With the controls hidden it is a large headphones
+ * placard in the middle; with them shown the play button takes the middle, so it shrinks to one line
+ * above the transport row, or steps aside when the player is too short for both.
+ */
+@Composable
+private fun AudioOnlyPlacard(controlsShown: Boolean, inPip: Boolean, modifier: Modifier = Modifier) {
+    val tint = Color.White.copy(alpha = 0.75f)
+    BoxWithConstraints(modifier) {
+        // Top bar (48dp targets + 4dp), a 4dp gap, the 20dp line, 8dp, then half the 64dp play button
+        val fitsAboveTransport = maxHeight >= (52.dp + 4.dp + 20.dp + 8.dp + 32.dp) * 2
+        AnimatedVisibility(
+            visible = !controlsShown,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.Headphones, null, tint = tint, modifier = Modifier.size(48.dp))
+                if (!inPip) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Audio only", color = tint, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = controlsShown && fitsAboveTransport,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center).offset(y = -(32.dp + 8.dp + 10.dp)),
+        ) {
+            Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Headphones, null, tint = tint, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Audio only", color = tint, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+/**
+ * Turns one pinch into at most one resize per threshold crossing: spreading the fingers past
+ * [zoomIn] of where the pinch started fills the frame, closing them past [zoomOut] fits it.
+ */
+internal class PinchResize(private val zoomIn: Float = 1.12f, private val zoomOut: Float = 0.88f) {
+    private var scale = 1f
+
+    /** Adds one pointer event's [zoom] factor; returns the mode to switch to, if any. */
+    fun onZoom(zoom: Float, current: VideoResizeMode): VideoResizeMode? {
+        if (!zoom.isFinite() || zoom <= 0f) return null
+        scale *= zoom
+        val target = when {
+            scale >= zoomIn -> VideoResizeMode.Fill
+            scale <= zoomOut -> VideoResizeMode.Fit
+            else -> return null
+        }
+        // Start over from here, so reversing within the same pinch can switch back
+        scale = 1f
+        return target.takeIf { it != current }
+    }
+}
+
 /** The last tap on the video, to tell a double tap from two separate ones. */
 private class TapTracker {
     var at = 0L
@@ -832,10 +909,11 @@ private fun StatsHudOverlay(
     state: PlayerUiState,
     audioOnly: Boolean,
     lowLatency: Boolean,
-    droppedFrames: Int,
-    bytesTransferred: Long,
     modifier: Modifier = Modifier,
 ) {
+    // Read on a ticker while the HUD is shown: the byte count changes on every network read
+    val droppedFrames = rememberSampled(holder.droppedFrames, initial = 0)
+    val bytesTransferred = rememberSampled(holder.bytesTransferred, initial = 0L)
     val v = state.videoSize
     val fmt = holder.player.videoFormat
     val line1 = buildString {
@@ -883,6 +961,18 @@ private fun StatsHudOverlay(
             }
         }
     }
+}
+
+/** [flow]'s value, read once per [periodMs] while composed, for counters that change far more often than they're worth redrawing. */
+@Composable
+private fun <T> rememberSampled(flow: StateFlow<T>, initial: T, periodMs: Long = 1_000L): T {
+    val sampled by produceState(initial, flow, periodMs) {
+        while (true) {
+            value = flow.value
+            delay(periodMs)
+        }
+    }
+    return sampled
 }
 
 private fun formatBitrate(bps: Int): String =
@@ -1008,17 +1098,17 @@ private fun Controls(
                         onClick = onToggleStats,
                     )
                 }
-                if (PlayerButton.SleepTimer in buttons) {
-                    if (sleepRemainingMin != null) {
-                        HudPill(
-                            label = "${sleepRemainingMin}m",
-                            active = true,
-                            contentDesc = "Sleep timer: $sleepRemainingMin minutes remaining",
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        ) { onOpenSettingsPage("sleep") }
-                    } else {
-                        HudIconButton(Icons.Filled.Bedtime, "Sleep timer") { onOpenSettingsPage("sleep") }
-                    }
+                // A running timer always shows its countdown, whether or not the preset has the Sleep button
+                if (sleepRemainingMin != null) {
+                    HudPill(
+                        label = "${sleepRemainingMin}m",
+                        active = true,
+                        contentDesc = "Sleep timer: $sleepRemainingMin minutes remaining",
+                        icon = Icons.Filled.Bedtime,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    ) { onOpenSettingsPage("sleep") }
+                } else if (PlayerButton.SleepTimer in buttons) {
+                    HudIconButton(Icons.Filled.Bedtime, "Sleep timer") { onOpenSettingsPage("sleep") }
                 }
                 if (PlayerButton.Pip in buttons) {
                     HudIconButton(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onEnterPip)
@@ -1187,6 +1277,7 @@ private fun HudPill(
     active: Boolean,
     contentDesc: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val bg = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f)
@@ -1205,7 +1296,13 @@ private fun HudPill(
                 .padding(horizontal = 7.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
         }
     }
 }
@@ -1392,8 +1489,8 @@ private fun PlayerSettingsSheet(
     val qualities by holder.qualities.collectAsState()
     val selected by holder.selectedQuality.collectAsState()
     val audioOnly by holder.audioOnly.collectAsState()
-    val bytesTransferred by holder.bytesTransferred.collectAsState()
-    val droppedFrames by holder.droppedFrames.collectAsState()
+    val bytesTransferred = rememberSampled(holder.bytesTransferred, initial = 0L)
+    val droppedFrames = rememberSampled(holder.droppedFrames, initial = 0)
     val active by holder.activeQuality.collectAsState()
     val sleepAt by holder.sleepTimerEndsAt.collectAsState()
     val sleepMinutes by holder.sleepTimerMinutes.collectAsState()
@@ -1529,21 +1626,10 @@ private fun PlayerSettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                ListItem(
-                    headlineContent = { Text("Horizontal swipe to seek") },
-                    trailingContent = { Switch(checked = config.swipeSeek, onCheckedChange = { v -> onUpdateControls { it.copy(swipeSeek = v) } }) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                ListItem(
-                    headlineContent = { Text("Double-tap to seek") },
-                    trailingContent = { Switch(checked = config.doubleTapSeek, onCheckedChange = { v -> onUpdateControls { it.copy(doubleTapSeek = v) } }) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                ListItem(
-                    headlineContent = { Text("Pinch to zoom / fit") },
-                    trailingContent = { Switch(checked = config.pinchResize, onCheckedChange = { v -> onUpdateControls { it.copy(pinchResize = v) } }) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
+                // Plain rows, not ListItems: those add their own 16dp inset on top of this page's
+                SheetSwitchRow("Horizontal swipe to seek", config.swipeSeek) { v -> onUpdateControls { it.copy(swipeSeek = v) } }
+                SheetSwitchRow("Double-tap to seek", config.doubleTapSeek) { v -> onUpdateControls { it.copy(doubleTapSeek = v) } }
+                SheetSwitchRow("Pinch to zoom / fit", config.pinchResize) { v -> onUpdateControls { it.copy(pinchResize = v) } }
                 Spacer(Modifier.height(6.dp))
                 FilledTonalButton(onClick = { savingPreset = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
@@ -1553,13 +1639,20 @@ private fun PlayerSettingsSheet(
             }
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 // Quick preset strip at top of player sheet
-                val matchedBuiltIn = PlayerPreset.matching(config)
-                val matchedCustom = if (matchedBuiltIn == null) {
-                    customPresets.firstOrNull { config.matchesPreset(it.config) }
-                } else {
-                    null
-                }
+                val match = matchPlayerPreset(config, customPresets)
+                val matchedBuiltIn = match.builtIn
+                val matchedCustom = match.custom
                 val presetCaption = matchedBuiltIn?.label ?: matchedCustom?.name ?: "Custom"
+                val presetScroll = rememberScrollState()
+                val selectedChip = remember { BringIntoViewRequester() }
+                val selectedKey = matchedBuiltIn?.name ?: matchedCustom?.id
+                LaunchedEffect(selectedKey) {
+                    if (selectedKey != null) {
+                        // Wait a frame so a just-saved preset's chip is laid out before scrolling to it
+                        withFrameNanos { }
+                        selectedChip.bringIntoView()
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1575,17 +1668,27 @@ private fun PlayerSettingsSheet(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScroll(presetScroll)
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     PlayerPreset.entries.forEach { preset ->
-                        SheetChip(label = preset.label, selected = matchedBuiltIn == preset) {
+                        val isSelected = matchedBuiltIn == preset
+                        SheetChip(
+                            label = preset.label,
+                            selected = isSelected,
+                            modifier = if (isSelected) Modifier.bringIntoViewRequester(selectedChip) else Modifier,
+                        ) {
                             onApplyPreset(preset)
                         }
                     }
                     customPresets.forEach { custom ->
-                        SheetChip(label = custom.name, selected = matchedCustom?.id == custom.id) {
+                        val isSelected = matchedCustom?.id == custom.id
+                        SheetChip(
+                            label = custom.name,
+                            selected = isSelected,
+                            modifier = if (isSelected) Modifier.bringIntoViewRequester(selectedChip) else Modifier,
+                        ) {
                             onApplyCustomPreset(custom)
                         }
                     }
@@ -1703,12 +1806,28 @@ private fun PlayerSettingsSheet(
     }
 }
 
+/** A switch row for the controls page, flush with the page's section labels. */
 @Composable
-private fun SheetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SheetSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 16.dp))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun SheetChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     FilterChip(
         selected = selected,
         onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = scheme.primaryContainer,
