@@ -239,4 +239,25 @@ class ChatRepositoryTest {
         chat.receive("""ERR "banned"""")
         assertTrue(chat.lines.value.any { it is ChatLine.Info && it.text.contains("You have been banned!") })
     }
+
+    @Test
+    fun whispersAreNotSavedInTheInputHistory() = runBlocking {
+        for (cmd in listOf("/w alice secret", "/W alice secret", "/whisper alice x", "/msg alice x", "/message alice x", "/tell alice x", "/t alice x", " /w alice x")) {
+            assertFalse(cmd, ChatRepository.keepsInHistory(cmd))
+        }
+        for (text in listOf("hello", "/me waves", "/open alice", "/wh", "w alice")) assertTrue(text, ChatRepository.keepsInHistory(text))
+        chat.receive("""ME {"id":1,"nick":"Jordan","roles":[],"features":[]}""")
+        chat.submit("hello there")
+        chat.submit("/w alice my secret")
+        assertEquals(listOf("hello there"), chat.sentHistoryList.value)
+    }
+
+    @Test
+    fun whispersSavedByOlderVersionsAreDroppedOnLoad() {
+        val prefs = app.getSharedPreferences(ChatRepository.PREFS, 0)
+        prefs.edit().putString("sent_history", """["/w alice hi","hello","/whisper bob secret"]""").commit()
+        val fresh = ChatRepository(app, appScope, SettingsRepository(app, appScope), ChatAssets(app))
+        assertEquals(listOf("hello"), fresh.sentHistoryList.value)
+        assertEquals("""["hello"]""", prefs.getString("sent_history", null))
+    }
 }

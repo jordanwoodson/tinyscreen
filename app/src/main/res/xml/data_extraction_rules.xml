@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <!-- app_webview/ is the WebView's data directory: it holds the destiny.gg session cookies (sid,
-         rememberme), which must never sign in another device. -->
+         rememberme), which must never sign in another device. chat.xml holds the chat input history,
+         which can include private text. -->
     <cloud-backup>
         <exclude domain="sharedpref" path="." />
         <exclude domain="database" path="." />
@@ -9,6 +10,7 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="recent_vods.xml" />
+        <exclude domain="sharedpref" path="chat.xml" />
         <exclude domain="database" path="." />
         <exclude domain="root" path="app_webview/" />
     </device-transfer>

@@ -1227,10 +1227,13 @@ class ChatRepository(
     private fun handleInput(input: String): Boolean {
         val text = input.trim()
         if (text.isEmpty()) return false
-        sentHistory.remove(text)
-        sentHistory.addFirst(text)
-        while (sentHistory.size > 30) sentHistory.removeLast()
-        publishSentHistory()
+        // Private messages never go into the saved input history
+        if (keepsInHistory(text)) {
+            sentHistory.remove(text)
+            sentHistory.addFirst(text)
+            while (sentHistory.size > 30) sentHistory.removeLast()
+            publishSentHistory()
+        }
         val errors = inputErrors
 
         val cmd = COMMAND.find(text)
@@ -1666,9 +1669,11 @@ class ChatRepository(
         prefs.getString(PREF_SENT_HISTORY, null)?.let { raw ->
             runCatching {
                 json.decodeFromString(ListSerializer(String.serializer()), raw)
-            }.getOrNull()?.take(30)?.let { list ->
+            }.getOrNull()?.let { saved ->
+                // Older versions saved whispers too: drop them, from the file as well
+                val list = saved.filter { keepsInHistory(it) }.take(30)
                 sentHistory.addAll(list)
-                _sentHistory.value = list
+                if (list.size != saved.size) publishSentHistory() else _sentHistory.value = list
             }
         }
         // Last in the class, so everything it touches is initialised before it runs
@@ -1690,6 +1695,16 @@ class ChatRepository(
         private val POLL_OPEN_QUESTION = Regex("^(how|why|when|what|where)\\b", RegexOption.IGNORE_CASE)
 
         fun validNick(nick: String) = NICK.matches(nick)
+
+        /** Commands whose text is a private message. */
+        private val PRIVATE_COMMANDS = setOf("W", "MSG", "MESSAGE", "WHISPER", "TELL", "T", "NOTIFY")
+
+        /** Whether a submitted line may be saved in the input history: not when it's a whisper. */
+        @VisibleForTesting
+        internal fun keepsInHistory(text: String): Boolean {
+            val cmd = COMMAND.find(text.trim()) ?: return true
+            return cmd.groupValues[1].uppercase(Locale.ROOT) !in PRIVATE_COMMANDS
+        }
 
         /**
          * A conversation after its inbox load: the loaded messages, then the local ones the load didn't
