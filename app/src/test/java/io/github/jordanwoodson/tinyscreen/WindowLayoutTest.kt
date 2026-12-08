@@ -183,6 +183,41 @@ class WindowLayoutTest {
     }
 
     @Test
+    fun `portrait respects custom video height ratios for compact and large presets`() {
+        val compact = computePortraitLayout(
+            width = 420,
+            height = 850,
+            chatOnly = false,
+            keyboardOpen = false,
+            controlsHeight = 0,
+            topEmbedsHeight = 0,
+            miniBarHeight = 48,
+            minChatHeight = 220,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+            videoHeightRatio = 9f / 21f,
+        )
+        assertEquals(180, compact.videoHeight)
+        assertEquals(670, compact.chatHeight)
+
+        val large = computePortraitLayout(
+            width = 400,
+            height = 850,
+            chatOnly = false,
+            keyboardOpen = false,
+            controlsHeight = 44,
+            topEmbedsHeight = 38,
+            miniBarHeight = 48,
+            minChatHeight = 220,
+            minVideoHeight = 96,
+            minChatWithMiniBar = 200,
+            videoHeightRatio = 10f / 16f,
+        )
+        assertEquals(250, large.videoHeight)
+        assertEquals(518, large.chatHeight)
+    }
+
+    @Test
     fun `chat-only mode hides video and collapses top embeds when keyboard opens`() {
         val closed = computePortraitLayout(
             width = 412,

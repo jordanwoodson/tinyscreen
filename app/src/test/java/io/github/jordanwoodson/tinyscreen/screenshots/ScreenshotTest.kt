@@ -26,7 +26,10 @@ import io.github.jordanwoodson.tinyscreen.player.ContinueWatching
 import io.github.jordanwoodson.tinyscreen.player.PlaybackService
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.NormalUiPreset
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
+import io.github.jordanwoodson.tinyscreen.settings.UiMode
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedUiPreset
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.SettingsScreen
 import io.github.jordanwoodson.tinyscreen.ui.theme.TinyscreenTheme
@@ -93,12 +96,29 @@ class ScreenshotTest(private val display: Display) {
                 compose.waitForIdle()
             }
 
+            if (display == Display.Phone) {
+                runBlocking { app.graph.settings.update { it.applyNormalUiPreset(NormalUiPreset.ChatFocus) } }
+                compose.waitForIdle()
+                capture("start-chat-focus")
+                runBlocking { app.graph.settings.update { it.applyNormalUiPreset(NormalUiPreset.OneHanded) } }
+                compose.waitForIdle()
+                capture("start-one-handed")
+                runBlocking { app.graph.settings.update { it.applyNormalUiPreset(NormalUiPreset.Standard) } }
+                compose.waitForIdle()
+            }
+
             if (display == Display.Unfolded) {
                 val divider = compose.onAllNodes(hasContentDescription("Chat width"))
-                runBlocking { app.graph.settings.update { it.copy(unfoldedChatBeside = false) } }
+                runBlocking { app.graph.settings.update { it.applyUnfoldedUiPreset(UnfoldedUiPreset.StackedHub) } }
                 compose.waitUntil(10_000) { divider.fetchSemanticsNodes().isEmpty() }
                 capture("start-stacked")
-                runBlocking { app.graph.settings.update { it.copy(unfoldedChatBeside = true) } }
+                runBlocking { app.graph.settings.update { it.applyUnfoldedUiPreset(UnfoldedUiPreset.Theater) } }
+                compose.waitForIdle()
+                capture("start-theater")
+                runBlocking { app.graph.settings.update { it.applyUnfoldedUiPreset(UnfoldedUiPreset.LeftHanded) } }
+                compose.waitUntil(10_000) { divider.fetchSemanticsNodes().isNotEmpty() }
+                capture("start-left-handed")
+                runBlocking { app.graph.settings.update { it.applyUnfoldedUiPreset(UnfoldedUiPreset.Balanced) } }
                 compose.waitUntil(10_000) { divider.fetchSemanticsNodes().isNotEmpty() }
             }
 
@@ -141,6 +161,7 @@ class ScreenshotTest(private val display: Display) {
                             settings = AppSettings(theme = AppTheme.Dgg, themeMode = ThemeMode.Dark), metered = false, nick = null,
                             onChange = {}, onLogin = {}, onSwitchAccount = {}, onLogout = {},
                             onClearPlatformLogins = {}, onBack = {}, appLabel = "Tinyscreen",
+                            activeUiMode = if (display == Display.Unfolded) UiMode.Unfolded else UiMode.Normal,
                         )
                     }
                 }
@@ -175,6 +196,7 @@ class ScreenshotTest(private val display: Display) {
                                 settings = AppSettings(theme = AppTheme.Dgg, themeMode = ThemeMode.Light), metered = false, nick = null,
                                 onChange = {}, onLogin = {}, onSwitchAccount = {}, onLogout = {},
                                 onClearPlatformLogins = {}, onBack = {}, appLabel = "Tinyscreen",
+                                activeUiMode = if (display == Display.Unfolded) UiMode.Unfolded else UiMode.Normal,
                             )
                         }
                     }

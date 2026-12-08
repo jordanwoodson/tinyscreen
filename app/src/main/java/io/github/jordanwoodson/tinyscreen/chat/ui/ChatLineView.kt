@@ -80,6 +80,7 @@ import io.github.jordanwoodson.tinyscreen.chat.InfoKind
 import io.github.jordanwoodson.tinyscreen.chat.LinkTag
 import io.github.jordanwoodson.tinyscreen.chat.PaidEvent
 import io.github.jordanwoodson.tinyscreen.chat.Segment
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.theme.ChatPalette
 import io.github.jordanwoodson.tinyscreen.ui.theme.DarkChatPalette
@@ -131,6 +132,7 @@ data class LineContext(
     val blurTaggedLinks: Boolean = false,
     val inlineLinkPreviews: Boolean = false,
     val playingTtsUrl: String? = null,
+    val density: ChatDensity = ChatDensity.Normal,
 )
 
 data class LineActions(
@@ -211,7 +213,13 @@ fun ChatLineView(
         is ChatLine.Death -> {
             val palette = LocalChatPalette.current
             val dark = LocalIsDarkTheme.current
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+        Modifier.padding(
+            horizontal = ctx.density.rowHorizontalPaddingDp.dp,
+            vertical = ctx.density.rowVerticalPaddingDp.dp,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
                 Text("☠ ", fontSize = ctx.fontSize, color = palette.text)
                 Text(
                     buildAnnotatedString {
@@ -346,14 +354,19 @@ private fun UserLine(
                     Modifier
                 },
             )
-            .padding(start = if (tag != null) 10.dp else 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+            .padding(
+                start = if (tag != null) (ctx.density.rowHorizontalPaddingDp + 2f).dp else ctx.density.rowHorizontalPaddingDp.dp,
+                end = ctx.density.rowHorizontalPaddingDp.dp,
+                top = ctx.density.rowVerticalPaddingDp.dp,
+                bottom = ctx.density.rowVerticalPaddingDp.dp,
+            ),
     ) {
         Text(
             text = text,
             inlineContent = inline,
             style = TextStyle(
                 fontSize = ctx.fontSize,
-                lineHeight = ctx.fontSize * 1.43f,
+                lineHeight = ctx.fontSize * ctx.density.lineHeightMultiplier,
                 color = palette.text,
             ),
             maxLines = maxLines,
@@ -474,7 +487,13 @@ private fun ComboLine(line: ChatLine.Combo, ctx: LineContext) {
         line.count >= 5 -> 1.5f to false
         else -> 1.15f to false
     }
-    Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.padding(
+            horizontal = ctx.density.rowHorizontalPaddingDp.dp,
+            vertical = ctx.density.rowVerticalPaddingDp.dp,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         EmoteImage(line.emote, ctx.emoteScale, ctx.animate)
         Spacer(Modifier.width(6.dp))
         Text("${line.count}", color = palette.bright, fontSize = ctx.fontSize * size, fontWeight = FontWeight.Bold)
@@ -499,11 +518,16 @@ private fun InfoLine(line: ChatLine.Info, ctx: LineContext, actions: LineActions
         InfoKind.Historical -> Icons.Filled.Info to palette.historical
         InfoKind.Info -> Icons.Filled.Info to palette.bright
     }
-    Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+    Row(
+        Modifier.padding(
+            horizontal = ctx.density.rowHorizontalPaddingDp.dp,
+            vertical = ctx.density.rowVerticalPaddingDp.dp,
+        ),
+    ) {
         Icon(icon, null, tint = color.copy(alpha = 0.7f), modifier = Modifier.size(16.dp).padding(top = 2.dp))
         Spacer(Modifier.width(6.dp))
         Column {
-            Text(line.text, color = color, fontSize = ctx.fontSize, lineHeight = ctx.fontSize * 1.43f)
+            Text(line.text, color = color, fontSize = ctx.fontSize, lineHeight = ctx.fontSize * ctx.density.lineHeightMultiplier)
             if (line.link != null) {
                 Row(Modifier.clickable { actions.onUrl(line.link) }, verticalAlignment = Alignment.CenterVertically) {
                     Text(line.linkLabel ?: line.link, color = palette.link, fontSize = ctx.fontSize)

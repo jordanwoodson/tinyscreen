@@ -5,19 +5,33 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.ChatBarPosition
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
+import io.github.jordanwoodson.tinyscreen.settings.ChatSide
+import io.github.jordanwoodson.tinyscreen.settings.CustomNormalUiPreset
 import io.github.jordanwoodson.tinyscreen.settings.CustomPlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.CustomUnfoldedUiPreset
 import io.github.jordanwoodson.tinyscreen.settings.GestureScope
+import io.github.jordanwoodson.tinyscreen.settings.NormalUiConfig
+import io.github.jordanwoodson.tinyscreen.settings.NormalUiPreset
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
 import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
 import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.PortraitDetailsBar
+import io.github.jordanwoodson.tinyscreen.settings.PortraitVideoSize
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedArrangement
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedUiConfig
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedUiPreset
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedVideoHeight
 import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
 import io.github.jordanwoodson.tinyscreen.settings.settingsCorruptionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -71,12 +85,30 @@ class SettingsRepositoryTest {
         darkStartMinutes = 21 * 60 + 30,
         darkEndMinutes = 6 * 60 + 15,
         pureBlack = true,
-        chatOnLeft = true,
-        chatWidthFraction = 0.5f,
-        landscapeChatVisible = false,
-        unfoldedChatBeside = false,
-        unfoldedChatWidthFraction = 0.45f,
-        showTopEmbeds = false,
+        normalUi = NormalUiPreset.OneHanded.config.copy(
+            landscapeChatSide = ChatSide.Left,
+            landscapeChatWidthFraction = 0.48f,
+            landscapeChatVisible = false,
+        ),
+        unfoldedUi = UnfoldedUiPreset.LeftHanded.config.copy(
+            arrangement = UnfoldedArrangement.Stacked,
+            detailsWidthFraction = 0.42f,
+            videoHeight = UnfoldedVideoHeight.Large,
+        ),
+        customNormalUiPresets = listOf(
+            CustomNormalUiPreset(
+                id = "commute-phone",
+                name = "Commute phone",
+                config = NormalUiPreset.ChatFocus.config.copy(chatBarPosition = ChatBarPosition.Bottom),
+            ),
+        ),
+        customUnfoldedUiPresets = listOf(
+            CustomUnfoldedUiPreset(
+                id = "desk-split",
+                name = "Desk split",
+                config = UnfoldedUiPreset.CinemaSplit.config.copy(chatWidthFraction = 0.44f),
+            ),
+        ),
         preferredPlatform = PlatformPreference.Twitch,
         qualityWifi = Quality.SOURCE,
         qualityMobile = "480",
@@ -205,8 +237,33 @@ class SettingsRepositoryTest {
         store.edit { it[booleanPreferencesKey("unfolded_chat_beside")] = false }
 
         val settings = SettingsRepository(store, scope).current()
-        assertTrue(settings.unfoldedChatBeside)
-        assertFalse(settings.chatOnLeft)
+        assertEquals(UnfoldedArrangement.Beside, settings.unfoldedUi.arrangement)
+        assertEquals(ChatSide.Right, settings.unfoldedUi.chatSide)
+    }
+
+    @Test
+    fun legacyLayoutPreferencesMigrateToNormalAndUnfoldedConfigs() = runBlocking {
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        store.edit {
+            it[booleanPreferencesKey("chat_on_left")] = true
+            it[floatPreferencesKey("chat_width")] = 0.42f
+            it[booleanPreferencesKey("landscape_chat_visible")] = false
+            it[booleanPreferencesKey("unfolded_chat_beside_video")] = false
+            it[floatPreferencesKey("unfolded_chat_width")] = 0.46f
+            it[booleanPreferencesKey("show_top_embeds")] = false
+        }
+
+        val settings = SettingsRepository(store, scope).current()
+        assertEquals(ChatSide.Left, settings.normalUi.landscapeChatSide)
+        assertEquals(0.42f, settings.normalUi.landscapeChatWidthFraction)
+        assertFalse(settings.normalUi.landscapeChatVisible)
+        assertFalse(settings.normalUi.showTopEmbeds)
+        assertFalse(settings.normalUi.landscapeShowTopEmbeds)
+        assertEquals(UnfoldedArrangement.Stacked, settings.unfoldedUi.arrangement)
+        assertEquals(ChatSide.Left, settings.unfoldedUi.chatSide)
+        assertEquals(0.46f, settings.unfoldedUi.chatWidthFraction)
+        assertFalse(settings.unfoldedUi.showTopEmbeds)
     }
 
     @Test
@@ -340,5 +397,77 @@ class SettingsRepositoryTest {
         assertEquals(0L, dirty.controlsTimeoutMs)
         assertEquals(3f, dirty.holdSpeed)
         assertEquals(12, dirty.audioBoostDb)
+    }
+
+    @Test
+    fun builtInNormalAndUnfoldedUiPresetsMatchAndApplyCleanly() {
+        for (preset in NormalUiPreset.entries) {
+            assertEquals(preset, NormalUiPreset.matching(preset.config))
+            val applied = AppSettings().applyNormalUiPreset(preset)
+            assertEquals(preset.config, applied.normalUi)
+        }
+        // Slight width drag within tolerance keeps preset matched; larger change makes it custom
+        val nudgedNormal = NormalUiPreset.ChatFocus.config.copy(landscapeChatWidthFraction = 0.45f)
+        assertEquals(NormalUiPreset.ChatFocus, NormalUiPreset.matching(nudgedNormal))
+        val customNormal = NormalUiPreset.Standard.config.copy(chatBarPosition = ChatBarPosition.Bottom)
+        assertEquals(null, NormalUiPreset.matching(customNormal))
+
+        for (preset in UnfoldedUiPreset.entries) {
+            assertEquals(preset, UnfoldedUiPreset.matching(preset.config))
+            val applied = AppSettings().applyUnfoldedUiPreset(preset)
+            assertEquals(preset.config, applied.unfoldedUi)
+        }
+        val nudgedUnfolded = UnfoldedUiPreset.ChatHeavy.config.copy(chatWidthFraction = 0.51f)
+        assertEquals(UnfoldedUiPreset.ChatHeavy, UnfoldedUiPreset.matching(nudgedUnfolded))
+        val customUnfolded = UnfoldedUiPreset.Balanced.config.copy(showBrowsePane = false)
+        assertEquals(null, UnfoldedUiPreset.matching(customUnfolded))
+    }
+
+    @Test
+    fun customNormalAndUnfoldedUiPresetsCanBeSavedAppliedAndDeleted() {
+        val tweakedNormal = AppSettings().copy(
+            normalUi = NormalUiConfig(
+                videoSize = PortraitVideoSize.Compact,
+                detailsBar = PortraitDetailsBar.Expanded,
+                chatDensity = ChatDensity.Comfortable,
+                chatBarPosition = ChatBarPosition.Bottom,
+                landscapeChatWidthFraction = 0.99f,
+            ),
+        )
+        val savedNormal = tweakedNormal.withSavedNormalUiPreset("Cover thumb")
+        assertEquals(1, savedNormal.customNormalUiPresets.size)
+        assertEquals("Cover thumb", savedNormal.customNormalUiPresets.first().name)
+        assertEquals(0.70f, savedNormal.customNormalUiPresets.first().config.landscapeChatWidthFraction)
+
+        // Updating under same name (case-insensitive) replaces instead of duplicating
+        val replacedNormal = savedNormal.applyNormalUiPreset(NormalUiPreset.Cinema).withSavedNormalUiPreset("cover thumb")
+        assertEquals(1, replacedNormal.customNormalUiPresets.size)
+        assertEquals(NormalUiPreset.Cinema.config, replacedNormal.customNormalUiPresets.first().config)
+
+        val appliedNormal = AppSettings().applyCustomNormalUiPreset(savedNormal.customNormalUiPresets.first())
+        assertEquals(PortraitVideoSize.Compact, appliedNormal.normalUi.videoSize)
+        assertEquals(ChatBarPosition.Bottom, appliedNormal.normalUi.chatBarPosition)
+        assertTrue(replacedNormal.withoutCustomNormalUiPreset(replacedNormal.customNormalUiPresets.first().id).customNormalUiPresets.isEmpty())
+
+        val tweakedUnfolded = AppSettings().copy(
+            unfoldedUi = UnfoldedUiConfig(
+                arrangement = UnfoldedArrangement.Stacked,
+                chatSide = ChatSide.Left,
+                chatWidthFraction = 0.05f,
+                detailsWidthFraction = 0.9f,
+                showDetailsPane = true,
+                showBrowsePane = false,
+            ),
+        )
+        val savedUnfolded = tweakedUnfolded.withSavedUnfoldedUiPreset("Desk rail")
+        assertEquals(1, savedUnfolded.customUnfoldedUiPresets.size)
+        assertEquals(0.15f, savedUnfolded.customUnfoldedUiPresets.first().config.chatWidthFraction)
+        assertEquals(0.48f, savedUnfolded.customUnfoldedUiPresets.first().config.detailsWidthFraction)
+
+        val appliedUnfolded = AppSettings().applyCustomUnfoldedUiPreset(savedUnfolded.customUnfoldedUiPresets.first())
+        assertEquals(UnfoldedArrangement.Stacked, appliedUnfolded.unfoldedUi.arrangement)
+        assertEquals(ChatSide.Left, appliedUnfolded.unfoldedUi.chatSide)
+        assertFalse(appliedUnfolded.unfoldedUi.showBrowsePane)
+        assertTrue(savedUnfolded.withoutCustomUnfoldedUiPreset(savedUnfolded.customUnfoldedUiPresets.first().id).customUnfoldedUiPresets.isEmpty())
     }
 }

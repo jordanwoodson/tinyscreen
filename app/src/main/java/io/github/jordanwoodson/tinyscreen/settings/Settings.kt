@@ -137,15 +137,11 @@ data class AppSettings(
     /** Minutes since midnight when Scheduled dark mode turns off (default 07:00). */
     val darkEndMinutes: Int = ThemeSchedule.DEFAULT_DARK_END,
     val pureBlack: Boolean = false,
-    // Layout
-    val chatOnLeft: Boolean = false,
-    val chatWidthFraction: Float = 0.34f,
-    val landscapeChatVisible: Boolean = true,
-    /** Unfolded (a foldable's inner screen, a tablet): chat down the side instead of under a full-width video. */
-    val unfoldedChatBeside: Boolean = true,
-    /** Chat's share of the width in that side-by-side layout. */
-    val unfoldedChatWidthFraction: Float = 0.36f,
-    val showTopEmbeds: Boolean = true,
+    // Layout & UI presets (separate profiles for normal phone/cover and unfolded inner/tablet)
+    val normalUi: NormalUiConfig = NormalUiPreset.Standard.config,
+    val unfoldedUi: UnfoldedUiConfig = UnfoldedUiPreset.Balanced.config,
+    val customNormalUiPresets: List<CustomNormalUiPreset> = emptyList(),
+    val customUnfoldedUiPresets: List<CustomUnfoldedUiPreset> = emptyList(),
     // Playback
     val preferredPlatform: PlatformPreference = PlatformPreference.Auto,
     val qualityWifi: String = Quality.AUTO,
@@ -234,6 +230,47 @@ data class AppSettings(
     fun withoutCustomPlayerPreset(id: String): AppSettings =
         copy(customPlayerPresets = customPlayerPresets.filterNot { it.id == id })
 
+    fun applyNormalUiPreset(preset: NormalUiPreset): AppSettings =
+        copy(normalUi = preset.config.sanitized())
+
+    fun applyCustomNormalUiPreset(preset: CustomNormalUiPreset): AppSettings =
+        copy(normalUi = preset.config.sanitized())
+
+    fun withSavedNormalUiPreset(name: String): AppSettings {
+        val clean = name.trim().take(32)
+        if (clean.isEmpty()) return this
+        val id = presetIdFor(clean)
+        val entry = CustomNormalUiPreset(id = id, name = clean, config = normalUi.sanitized())
+        val updated = (customNormalUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+            .takeLast(MAX_CUSTOM_PRESETS)
+        return copy(customNormalUiPresets = updated)
+    }
+
+    fun withoutCustomNormalUiPreset(id: String): AppSettings =
+        copy(customNormalUiPresets = customNormalUiPresets.filterNot { it.id == id })
+
+    fun applyUnfoldedUiPreset(preset: UnfoldedUiPreset): AppSettings =
+        copy(unfoldedUi = preset.config.sanitized())
+
+    fun applyCustomUnfoldedUiPreset(preset: CustomUnfoldedUiPreset): AppSettings =
+        copy(unfoldedUi = preset.config.sanitized())
+
+    fun withSavedUnfoldedUiPreset(name: String): AppSettings {
+        val clean = name.trim().take(32)
+        if (clean.isEmpty()) return this
+        val id = presetIdFor(clean)
+        val entry = CustomUnfoldedUiPreset(id = id, name = clean, config = unfoldedUi.sanitized())
+        val updated = (customUnfoldedUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+            .takeLast(MAX_CUSTOM_PRESETS)
+        return copy(customUnfoldedUiPresets = updated)
+    }
+
+    fun withoutCustomUnfoldedUiPreset(id: String): AppSettings =
+        copy(customUnfoldedUiPresets = customUnfoldedUiPresets.filterNot { it.id == id })
+
+    private fun presetIdFor(cleanName: String): String =
+        cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "preset-${System.currentTimeMillis()}" }
+
     companion object {
         val chatLineChoices = listOf(150, 300, 500, 1000)
         const val CHAT_LINES_UNPINNED = 2_000
@@ -253,15 +290,19 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val darkStartMinutes = intPreferencesKey("dark_start_minutes")
         val darkEndMinutes = intPreferencesKey("dark_end_minutes")
         val pureBlack = booleanPreferencesKey("pure_black")
-        val chatOnLeft = booleanPreferencesKey("chat_on_left")
-        val chatWidth = floatPreferencesKey("chat_width")
-        val landscapeChatVisible = booleanPreferencesKey("landscape_chat_visible")
+        val normalUi = stringPreferencesKey("normal_ui")
+        val unfoldedUi = stringPreferencesKey("unfolded_ui")
+        val customNormalUiPresets = stringPreferencesKey("custom_normal_ui_presets")
+        val customUnfoldedUiPresets = stringPreferencesKey("custom_unfolded_ui_presets")
+        val legacyChatOnLeft = booleanPreferencesKey("chat_on_left")
+        val legacyChatWidth = floatPreferencesKey("chat_width")
+        val legacyLandscapeChatVisible = booleanPreferencesKey("landscape_chat_visible")
         // Older versions saved the stacked default on every settings write, even if the user
         // never chose a layout. Give upgrades the new default and remember choices from here on.
         val legacyUnfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside")
-        val unfoldedChatBeside = booleanPreferencesKey("unfolded_chat_beside_video")
-        val unfoldedChatWidth = floatPreferencesKey("unfolded_chat_width")
-        val showTopEmbeds = booleanPreferencesKey("show_top_embeds")
+        val legacyUnfoldedChatBesideVideo = booleanPreferencesKey("unfolded_chat_beside_video")
+        val legacyUnfoldedChatWidth = floatPreferencesKey("unfolded_chat_width")
+        val legacyShowTopEmbeds = booleanPreferencesKey("show_top_embeds")
         val preferredPlatform = stringPreferencesKey("preferred_platform")
         /** The old single "quality cap", read once to seed the Wi-Fi and mobile settings. */
         val legacyQuality = stringPreferencesKey("preferred_quality")
@@ -321,6 +362,25 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val resolvedTheme = this[Keys.theme]
             ?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() }
             ?: if (this[Keys.legacyDynamicColor] == false) AppTheme.Dgg else d.theme
+        val legacyNormalUi = d.normalUi.copy(
+            landscapeChatSide = if (this[Keys.legacyChatOnLeft] == true) ChatSide.Left else d.normalUi.landscapeChatSide,
+            landscapeChatWidthFraction = this[Keys.legacyChatWidth] ?: d.normalUi.landscapeChatWidthFraction,
+            landscapeChatVisible = this[Keys.legacyLandscapeChatVisible] ?: d.normalUi.landscapeChatVisible,
+            showTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.normalUi.showTopEmbeds,
+            landscapeShowTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.normalUi.landscapeShowTopEmbeds,
+        ).sanitized()
+        val resolvedNormalUi = this[Keys.normalUi]
+            ?.let { runCatching { Http.json.decodeFromString(NormalUiConfig.serializer(), it).sanitized() }.getOrNull() }
+            ?: legacyNormalUi
+        val legacyUnfoldedUi = d.unfoldedUi.copy(
+            arrangement = if (this[Keys.legacyUnfoldedChatBesideVideo] == false) UnfoldedArrangement.Stacked else d.unfoldedUi.arrangement,
+            chatSide = if (this[Keys.legacyChatOnLeft] == true) ChatSide.Left else d.unfoldedUi.chatSide,
+            chatWidthFraction = this[Keys.legacyUnfoldedChatWidth] ?: d.unfoldedUi.chatWidthFraction,
+            showTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.unfoldedUi.showTopEmbeds,
+        ).sanitized()
+        val resolvedUnfoldedUi = this[Keys.unfoldedUi]
+            ?.let { runCatching { Http.json.decodeFromString(UnfoldedUiConfig.serializer(), it).sanitized() }.getOrNull() }
+            ?: legacyUnfoldedUi
         return AppSettings(
             theme = resolvedTheme,
             themeMode = this[Keys.themeMode]
@@ -329,12 +389,14 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             darkStartMinutes = this[Keys.darkStartMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkStartMinutes,
             darkEndMinutes = this[Keys.darkEndMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkEndMinutes,
             pureBlack = this[Keys.pureBlack] ?: d.pureBlack,
-            chatOnLeft = this[Keys.chatOnLeft] ?: d.chatOnLeft,
-            chatWidthFraction = this[Keys.chatWidth] ?: d.chatWidthFraction,
-            landscapeChatVisible = this[Keys.landscapeChatVisible] ?: d.landscapeChatVisible,
-            unfoldedChatBeside = this[Keys.unfoldedChatBeside] ?: d.unfoldedChatBeside,
-            unfoldedChatWidthFraction = this[Keys.unfoldedChatWidth] ?: d.unfoldedChatWidthFraction,
-            showTopEmbeds = this[Keys.showTopEmbeds] ?: d.showTopEmbeds,
+            normalUi = resolvedNormalUi,
+            unfoldedUi = resolvedUnfoldedUi,
+            customNormalUiPresets = this[Keys.customNormalUiPresets]
+                ?.let { runCatching { Http.json.decodeFromString(ListSerializer(CustomNormalUiPreset.serializer()), it) }.getOrNull() }
+                ?: d.customNormalUiPresets,
+            customUnfoldedUiPresets = this[Keys.customUnfoldedUiPresets]
+                ?.let { runCatching { Http.json.decodeFromString(ListSerializer(CustomUnfoldedUiPreset.serializer()), it) }.getOrNull() }
+                ?: d.customUnfoldedUiPresets,
             preferredPlatform = this[Keys.preferredPlatform]
                 ?.let { runCatching { PlatformPreference.valueOf(it) }.getOrNull() }
                 ?: d.preferredPlatform,
@@ -421,13 +483,19 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.darkStartMinutes, old.darkStartMinutes, new.darkStartMinutes)
         putIfChanged(Keys.darkEndMinutes, old.darkEndMinutes, new.darkEndMinutes)
         putIfChanged(Keys.pureBlack, old.pureBlack, new.pureBlack)
-        putIfChanged(Keys.chatOnLeft, old.chatOnLeft, new.chatOnLeft)
-        putIfChanged(Keys.chatWidth, old.chatWidthFraction, new.chatWidthFraction)
-        putIfChanged(Keys.landscapeChatVisible, old.landscapeChatVisible, new.landscapeChatVisible)
         if (Keys.legacyUnfoldedChatBeside in this) remove(Keys.legacyUnfoldedChatBeside)
-        putIfChanged(Keys.unfoldedChatBeside, old.unfoldedChatBeside, new.unfoldedChatBeside)
-        putIfChanged(Keys.unfoldedChatWidth, old.unfoldedChatWidthFraction, new.unfoldedChatWidthFraction)
-        putIfChanged(Keys.showTopEmbeds, old.showTopEmbeds, new.showTopEmbeds)
+        if (old.normalUi != new.normalUi) {
+            this[Keys.normalUi] = Http.json.encodeToString(NormalUiConfig.serializer(), new.normalUi.sanitized())
+        }
+        if (old.unfoldedUi != new.unfoldedUi) {
+            this[Keys.unfoldedUi] = Http.json.encodeToString(UnfoldedUiConfig.serializer(), new.unfoldedUi.sanitized())
+        }
+        if (old.customNormalUiPresets != new.customNormalUiPresets) {
+            this[Keys.customNormalUiPresets] = Http.json.encodeToString(ListSerializer(CustomNormalUiPreset.serializer()), new.customNormalUiPresets)
+        }
+        if (old.customUnfoldedUiPresets != new.customUnfoldedUiPresets) {
+            this[Keys.customUnfoldedUiPresets] = Http.json.encodeToString(ListSerializer(CustomUnfoldedUiPreset.serializer()), new.customUnfoldedUiPresets)
+        }
         if (old.preferredPlatform != new.preferredPlatform) this[Keys.preferredPlatform] = new.preferredPlatform.name
         if (Keys.legacyQuality in this) {
             this[Keys.qualityWifi] = new.qualityWifi

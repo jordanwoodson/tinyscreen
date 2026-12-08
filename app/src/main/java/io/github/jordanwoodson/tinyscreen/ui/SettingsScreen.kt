@@ -103,14 +103,24 @@ import io.github.jordanwoodson.tinyscreen.BuildConfig
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatChoices
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.ChatBarPosition
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
+import io.github.jordanwoodson.tinyscreen.settings.ChatSide
 import io.github.jordanwoodson.tinyscreen.settings.CustomPlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.GestureScope
+import io.github.jordanwoodson.tinyscreen.settings.NormalUiConfig
 import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
 import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
 import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.PortraitDetailsBar
+import io.github.jordanwoodson.tinyscreen.settings.PortraitVideoSize
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
+import io.github.jordanwoodson.tinyscreen.settings.UiMode
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedArrangement
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedUiConfig
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedVideoHeight
 import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import io.github.jordanwoodson.tinyscreen.ui.theme.themeSwatchFor
@@ -132,11 +142,19 @@ fun SettingsScreen(
     onExportSettings: (() -> String)? = null,
     onImportSettings: ((String) -> Unit)? = null,
     appLabel: String = "Tinyscreen ${BuildConfig.VERSION_NAME}",
+    activeUiMode: UiMode? = null,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var editingScheduleTime by remember { mutableStateOf<String?>(null) }
     var savingPlayerPreset by remember { mutableStateOf(false) }
+    var savingUiPresetMode by remember { mutableStateOf<UiMode?>(null) }
     var confirmClearPlatforms by rememberSaveable { mutableStateOf(false) }
+    val inferredMode = activeUiMode ?: if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= WindowShape.LARGE_MIN_DP) {
+        UiMode.Unfolded
+    } else {
+        UiMode.Normal
+    }
+    var editingUiMode by rememberSaveable(inferredMode) { mutableStateOf(inferredMode) }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -190,9 +208,10 @@ fun SettingsScreen(
     var query by rememberSaveable { mutableStateOf("") }
 
     val entries = buildList {
-        fun entry(page: SettingsPage, words: String, content: @Composable () -> Unit) = add(SettingsEntry(page, words, content))
-        fun toggle(page: SettingsPage, title: String, subtitle: String?, checked: Boolean, change: (Boolean) -> Unit) =
-            entry(page, "$title ${subtitle.orEmpty()}") { Toggle(title, subtitle, checked, change) }
+        fun entry(page: SettingsPage, words: String, mode: UiMode? = null, content: @Composable () -> Unit) =
+            add(SettingsEntry(page, words, mode, content))
+        fun toggle(page: SettingsPage, title: String, subtitle: String?, checked: Boolean, mode: UiMode? = null, change: (Boolean) -> Unit) =
+            entry(page, "$title ${subtitle.orEmpty()}", mode) { Toggle(title, subtitle, checked, change) }
 
         entry(SettingsPage.Account, "destiny.gg account signed in user profile login") {
             ListItem(
@@ -568,12 +587,248 @@ fun SettingsScreen(
             if (isDark) "For OLED screens" else "For OLED screens (applies when dark mode is active)",
             settings.pureBlack,
         ) { v -> onChange { it.copy(pureBlack = v) } }
-        toggle(SettingsPage.Look, "Chat on the left", "Landscape and unfolded layouts, like Swap sides in the chat menu", settings.chatOnLeft) { v -> onChange { it.copy(chatOnLeft = v) } }
-        toggle(SettingsPage.Look, "Show chat in landscape", null, settings.landscapeChatVisible) { v -> onChange { it.copy(landscapeChatVisible = v) } }
-        toggle(SettingsPage.Look, "Chat beside the video when unfolded", "Foldable inner screens and tablets. Off puts chat under a full-width video", settings.unfoldedChatBeside) { v ->
-            onChange { it.copy(unfoldedChatBeside = v) }
+
+        val normalUi = settings.normalUi
+        val unfoldedUi = settings.unfoldedUi
+        fun updateNormalUi(block: (NormalUiConfig) -> NormalUiConfig) =
+            onChange { it.copy(normalUi = block(it.normalUi).sanitized()) }
+        fun updateUnfoldedUi(block: (UnfoldedUiConfig) -> UnfoldedUiConfig) =
+            onChange { it.copy(unfoldedUi = block(it.unfoldedUi).sanitized()) }
+
+        entry(SettingsPage.Look, "UI layout presets normal phone unfolded tablet") {
+            Column {
+                Header("UI layout & presets")
+                UiModeSelectorRow(
+                    selected = editingUiMode,
+                    activeMode = activeUiMode,
+                    onSelect = { editingUiMode = it },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
         }
-        toggle(SettingsPage.Look, "Show top embeds", "The list of streams chat is watching", settings.showTopEmbeds) { v -> onChange { it.copy(showTopEmbeds = v) } }
+
+        // Normal (phone & cover screen) layout presets & customization
+        entry(
+            SettingsPage.Look,
+            "Normal mode UI presets phone cover Default Cinema Chat focus One-handed Stream info save custom",
+            mode = UiMode.Normal,
+        ) {
+            NormalUiPresetSection(
+                config = normalUi,
+                customPresets = settings.customNormalUiPresets,
+                onApplyBuiltIn = { preset -> onChange { it.applyNormalUiPreset(preset) } },
+                onApplyCustom = { custom -> onChange { it.applyCustomNormalUiPreset(custom) } },
+                onDeleteCustom = { id -> onChange { it.withoutCustomNormalUiPreset(id) } },
+                onSaveCurrent = { savingUiPresetMode = UiMode.Normal },
+            )
+        }
+        entry(SettingsPage.Look, "Normal portrait video size height compact 16:9 large", mode = UiMode.Normal) {
+            UiChipRow(
+                "Portrait video size",
+                "Height of the player frame above chat",
+                PortraitVideoSize.entries.map { it.label },
+                normalUi.videoSize.label,
+            ) { label ->
+                PortraitVideoSize.entries.firstOrNull { it.label == label }?.let { v -> updateNormalUi { it.copy(videoSize = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Normal portrait stream details bar compact expanded hidden cinema", mode = UiMode.Normal) {
+            UiChipRow(
+                "Stream details bar",
+                "Title, badges and stream actions under the video",
+                PortraitDetailsBar.entries.map { it.label },
+                normalUi.detailsBar.label,
+            ) { label ->
+                PortraitDetailsBar.entries.firstOrNull { it.label == label }?.let { v -> updateNormalUi { it.copy(detailsBar = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Normal chat bar position top bottom one handed thumb", mode = UiMode.Normal) {
+            UiChipRow(
+                "Chat bar position",
+                "Place chat tabs and menu at the top or bottom of chat",
+                ChatBarPosition.entries.map { it.label },
+                normalUi.chatBarPosition.label,
+            ) { label ->
+                ChatBarPosition.entries.firstOrNull { it.label == label }?.let { v -> updateNormalUi { it.copy(chatBarPosition = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Normal chat density compact comfortable spacing padding", mode = UiMode.Normal) {
+            UiChipRow(
+                "Chat density",
+                "Row padding and line spacing in chat",
+                ChatDensity.entries.map { it.label },
+                normalUi.chatDensity.label,
+            ) { label ->
+                ChatDensity.entries.firstOrNull { it.label == label }?.let { v -> updateNormalUi { it.copy(chatDensity = v) } }
+            }
+        }
+        toggle(
+            SettingsPage.Look,
+            "Show top embeds",
+            "The list of streams chat is watching in portrait",
+            normalUi.showTopEmbeds,
+            mode = UiMode.Normal,
+        ) { v -> updateNormalUi { it.copy(showTopEmbeds = v) } }
+        toggle(
+            SettingsPage.Look,
+            "Inline chat bar buttons",
+            "Show Whispers, Users and Chat-only icons directly on the chat strip",
+            normalUi.showInlineChatActions,
+            mode = UiMode.Normal,
+        ) { v -> updateNormalUi { it.copy(showInlineChatActions = v) } }
+        toggle(
+            SettingsPage.Look,
+            "Show chat in landscape",
+            "Keep chat visible beside the video when holding the phone sideways",
+            normalUi.landscapeChatVisible,
+            mode = UiMode.Normal,
+        ) { v -> updateNormalUi { it.copy(landscapeChatVisible = v) } }
+        entry(SettingsPage.Look, "Landscape chat side left right swap sides", mode = UiMode.Normal) {
+            UiChipRow(
+                "Landscape chat side",
+                "Which side chat sits on when holding the phone sideways",
+                ChatSide.entries.map { it.label },
+                normalUi.landscapeChatSide.label,
+            ) { label ->
+                ChatSide.entries.firstOrNull { it.label == label }?.let { v -> updateNormalUi { it.copy(landscapeChatSide = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Landscape chat width size slider", mode = UiMode.Normal) {
+            UiSliderRow(
+                "Landscape chat width",
+                normalUi.landscapeChatWidthFraction,
+                0.20f..0.60f,
+            ) { f -> updateNormalUi { it.copy(landscapeChatWidthFraction = f) } }
+        }
+        toggle(
+            SettingsPage.Look,
+            "Top embeds in landscape",
+            "Show the top embeds strip above chat when sideways",
+            normalUi.landscapeShowTopEmbeds,
+            mode = UiMode.Normal,
+        ) { v -> updateNormalUi { it.copy(landscapeShowTopEmbeds = v) } }
+        toggle(
+            SettingsPage.Look,
+            "Stream details in tall landscape",
+            "Show stream controls under the video when height allows",
+            normalUi.landscapeShowControls,
+            mode = UiMode.Normal,
+        ) { v -> updateNormalUi { it.copy(landscapeShowControls = v) } }
+
+        // Unfolded (inner foldable screen & tablet) layout presets & customization
+        entry(
+            SettingsPage.Look,
+            "Unfolded mode UI presets tablet foldable Default Theater Stacked hub Cinema split Chat heavy Left-handed save custom",
+            mode = UiMode.Unfolded,
+        ) {
+            UnfoldedUiPresetSection(
+                config = unfoldedUi,
+                customPresets = settings.customUnfoldedUiPresets,
+                onApplyBuiltIn = { preset -> onChange { it.applyUnfoldedUiPreset(preset) } },
+                onApplyCustom = { custom -> onChange { it.applyCustomUnfoldedUiPreset(custom) } },
+                onDeleteCustom = { id -> onChange { it.withoutCustomUnfoldedUiPreset(id) } },
+                onSaveCurrent = { savingUiPresetMode = UiMode.Unfolded },
+            )
+        }
+        entry(SettingsPage.Look, "Unfolded layout beside stacked chat under video foldable tablet", mode = UiMode.Unfolded) {
+            UiChipRow(
+                "Unfolded layout",
+                "Place chat beside the video or stack full-width video on top",
+                UnfoldedArrangement.entries.map { it.label },
+                unfoldedUi.arrangement.label,
+            ) { label ->
+                UnfoldedArrangement.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(arrangement = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Unfolded chat side left right swap sides", mode = UiMode.Unfolded) {
+            UiChipRow(
+                "Chat side",
+                "Which side chat sits on when unfolded",
+                ChatSide.entries.map { it.label },
+                unfoldedUi.chatSide.label,
+            ) { label ->
+                ChatSide.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(chatSide = v) } }
+            }
+        }
+        if (unfoldedUi.arrangement == UnfoldedArrangement.Beside) {
+            entry(SettingsPage.Look, "Unfolded chat column width size slider", mode = UiMode.Unfolded) {
+                UiSliderRow(
+                    "Chat column width",
+                    unfoldedUi.chatWidthFraction,
+                    0.22f..0.62f,
+                ) { f -> updateUnfoldedUi { it.copy(chatWidthFraction = f) } }
+            }
+        } else if (unfoldedUi.showDetailsPane) {
+            entry(SettingsPage.Look, "Unfolded stacked details rail width size slider", mode = UiMode.Unfolded) {
+                UiSliderRow(
+                    "Details rail width",
+                    unfoldedUi.detailsWidthFraction,
+                    0.24f..0.46f,
+                ) { f -> updateUnfoldedUi { it.copy(detailsWidthFraction = f) } }
+            }
+        }
+        entry(SettingsPage.Look, "Unfolded video height size compact 16:9 large", mode = UiMode.Unfolded) {
+            UiChipRow(
+                "Video height",
+                "Relative video size when sharing space with details or stacked chat",
+                UnfoldedVideoHeight.entries.map { it.label },
+                unfoldedUi.videoHeight.label,
+            ) { label ->
+                UnfoldedVideoHeight.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(videoHeight = v) } }
+            }
+        }
+        toggle(
+            SettingsPage.Look,
+            "Show details & browse pane",
+            "Off gives pure video + chat (Theater / Cinema split)",
+            unfoldedUi.showDetailsPane,
+            mode = UiMode.Unfolded,
+        ) { v -> updateUnfoldedUi { it.copy(showDetailsPane = v) } }
+        if (unfoldedUi.showDetailsPane) {
+            toggle(
+                SettingsPage.Look,
+                "Show embeds & VODs grid",
+                "Keep the browse list visible under stream details when unfolded",
+                unfoldedUi.showBrowsePane,
+                mode = UiMode.Unfolded,
+            ) { v -> updateUnfoldedUi { it.copy(showBrowsePane = v) } }
+            if (unfoldedUi.showBrowsePane) {
+                toggle(
+                    SettingsPage.Look,
+                    "Show top embeds when unfolded",
+                    "The list of streams chat is watching",
+                    unfoldedUi.showTopEmbeds,
+                    mode = UiMode.Unfolded,
+                ) { v -> updateUnfoldedUi { it.copy(showTopEmbeds = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Unfolded chat bar position top bottom thumb", mode = UiMode.Unfolded) {
+            UiChipRow(
+                "Chat bar position",
+                "Place chat tabs and menu at the top or bottom of chat",
+                ChatBarPosition.entries.map { it.label },
+                unfoldedUi.chatBarPosition.label,
+            ) { label ->
+                ChatBarPosition.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(chatBarPosition = v) } }
+            }
+        }
+        entry(SettingsPage.Look, "Unfolded chat density compact comfortable spacing padding", mode = UiMode.Unfolded) {
+            UiChipRow(
+                "Chat density",
+                "Row padding and line spacing in unfolded chat",
+                ChatDensity.entries.map { it.label },
+                unfoldedUi.chatDensity.label,
+            ) { label ->
+                ChatDensity.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(chatDensity = v) } }
+            }
+        }
+        toggle(
+            SettingsPage.Look,
+            "Inline chat bar buttons",
+            "Show Whispers and Users icons directly on the unfolded chat strip",
+            unfoldedUi.showInlineChatActions,
+            mode = UiMode.Unfolded,
+        ) { v -> updateUnfoldedUi { it.copy(showInlineChatActions = v) } }
     }
 
     // With the room for it (unfolded, a tablet) the pages are listed beside the one that's open
@@ -622,7 +877,7 @@ fun SettingsScreen(
                 p.summary
             }
             val pageEntries: LazyListScope.(SettingsPage) -> Unit = { p ->
-                val shown = entries.filter { it.page == p }
+                val shown = entries.filter { it.page == p && (it.mode == null || it.mode == editingUiMode) }
                 items(shown.size) { shown[it].content() }
             }
             val searchResults: LazyListScope.() -> Unit = {
@@ -808,6 +1063,19 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { savingPlayerPreset = false }) { Text("Cancel") } },
         )
     }
+    savingUiPresetMode?.let { mode ->
+        SaveUiPresetDialog(
+            mode = mode,
+            onDismiss = { savingUiPresetMode = null },
+            onSave = { name ->
+                onChange {
+                    if (mode == UiMode.Normal) it.withSavedNormalUiPreset(name)
+                    else it.withSavedUnfoldedUiPreset(name)
+                }
+                savingUiPresetMode = null
+            },
+        )
+    }
 }
 
 /** The pages Settings is split into, in the order the first page lists them. */
@@ -817,11 +1085,11 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     Chat("Chat", "Chat tabs, text size, emotes, timestamps, history", Icons.AutoMirrored.Filled.Chat),
     Filters("Highlights and filters", "Highlight words, tagged and ignored users, hidden messages", Icons.Filled.FilterAlt),
     Notifications("Notifications", "Whispers and mentions while the app is in the background", Icons.Filled.Notifications),
-    Look("Layout and appearance", "Theme, auto day/night, colours, landscape and unfolded chat", Icons.Filled.Palette),
+    Look("Layout and appearance", "Theme, colours, and normal/unfolded UI presets", Icons.Filled.Palette),
 }
 
-/** One setting: the page it lives on, the [words] search looks through, and its row. */
-private class SettingsEntry(val page: SettingsPage, val words: String, val content: @Composable () -> Unit)
+/** One setting: the page it lives on, the [words] search looks through, optional UI [mode] filter, and its row. */
+private class SettingsEntry(val page: SettingsPage, val words: String, val mode: UiMode? = null, val content: @Composable () -> Unit)
 
 private sealed interface NotificationHelp {
     data class Rationale(val reason: String) : NotificationHelp

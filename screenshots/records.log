@@ -134,3 +134,19 @@
   added: settings-playback_phone.png
   added: settings-playback_unfolded.png
 
+2026-12-08T00:21Z  Antigravity (1808820)
+  why: Add customizable Normal and Unfolded UI layout presets, visual preset cards, and layout customizer in Settings
+  changed: settings_cover.png
+  changed: settings-look-light_phone.png
+  changed: settings-look-light_unfolded.png
+  changed: settings-look_phone.png
+  changed: settings-look_unfolded.png
+  changed: settings_phone-dark.png
+  changed: settings_phone.png
+  changed: settings-playback_unfolded.png
+  changed: settings_unfolded.png
+  added: start-chat-focus_phone.png
+  added: start-left-handed_unfolded.png
+  added: start-one-handed_phone.png
+  added: start-theater_unfolded.png
+

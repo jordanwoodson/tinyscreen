@@ -136,6 +136,10 @@ class ChatBar(
     val quickAction: ChatBarItem? = null,
     /** Hides the tab strip temporarily when vertical space is ultra-tight (landscape + keyboard). */
     val hideStrip: Boolean = false,
+    /** Moves the tab/action strip to the bottom of the chat pane for one-handed thumb reach. */
+    val barAtBottom: Boolean = false,
+    /** Shows inline Whispers/Users/quick-action icon buttons on the strip when space permits. */
+    val showInlineActions: Boolean = true,
 )
 
 class ChatBarItem(val label: String, val icon: ImageVector, val checked: Boolean = false, val onClick: () -> Unit)
@@ -159,10 +163,14 @@ fun PlatformChatPager(
     if (!settings.platformChatTabs) {
         LaunchedEffect(Unit) { model.lookUp(emptySet()); model.webViews.retain(emptySet()) }
         Column(modifier) {
-            if (!bar.hideStrip) {
+            if (!bar.hideStrip && !bar.barAtBottom) {
                 ChatTabStrip(tabs = listOf(ChatTab.Dgg), selected = 0, onSelect = {}, bar = bar, tabMenu = null)
             }
             dggChat(Modifier.weight(1f).fillMaxWidth())
+            if (!bar.hideStrip && bar.barAtBottom) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ChatTabStrip(tabs = listOf(ChatTab.Dgg), selected = 0, onSelect = {}, bar = bar, tabMenu = null)
+            }
         }
         return
     }
@@ -222,19 +230,30 @@ fun PlatformChatPager(
     val selected = pager.currentPage.coerceAtMost(tabs.lastIndex)
     var onScreen by remember { mutableStateOf(true) }
 
+    val tabMenu: (@Composable (dismiss: () -> Unit) -> Unit)? = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
+        { dismiss -> PlatformTabMenu(tab, model, onOpenUrl, dismiss) }
+    }
     Column(modifier.onVisibilityChanged(minFractionVisible = 0.01f) { onScreen = it }) {
-        if (!bar.hideStrip) {
+        if (!bar.hideStrip && !bar.barAtBottom) {
             ChatTabStrip(
                 tabs = tabs,
                 selected = selected,
                 onSelect = { scope.launch { pager.animateScrollToPage(it) } },
                 bar = bar,
-                tabMenu = (tabs[selected] as? ChatTab.Platform)?.let { tab ->
-                    { dismiss -> PlatformTabMenu(tab, model, onOpenUrl, dismiss) }
-                },
+                tabMenu = tabMenu,
             )
         }
         ChatPages(pager, tabs, model, settings, dggChat, onOpenEmbed, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
+        if (!bar.hideStrip && bar.barAtBottom) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ChatTabStrip(
+                tabs = tabs,
+                selected = selected,
+                onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+                bar = bar,
+                tabMenu = tabMenu,
+            )
+        }
     }
 
     // Kept, not dismissed, while chat is out of sight (picture-in-picture)
@@ -350,7 +369,7 @@ private fun ChatTabStrip(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val density = LocalDensity.current
     var stripWidthDp by remember { mutableStateOf(400.dp) }
-    val showInlineActions = stripWidthDp >= 340.dp
+    val showInlineActions = bar.showInlineActions && stripWidthDp >= 340.dp
     val onDgg = tabs.getOrNull(selected) is ChatTab.Dgg
     val dgg = bar.dgg.takeIf { onDgg }
     Row(
@@ -383,14 +402,16 @@ private fun ChatTabStrip(
                 }
             }
         }
-        bar.quickAction?.let { action ->
-            IconButton(onClick = action.onClick, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    action.icon,
-                    action.label,
-                    tint = if (action.checked) MaterialTheme.colorScheme.primary else muted,
-                    modifier = Modifier.size(19.dp),
-                )
+        if (bar.showInlineActions) {
+            bar.quickAction?.let { action ->
+                IconButton(onClick = action.onClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        action.icon,
+                        action.label,
+                        tint = if (action.checked) MaterialTheme.colorScheme.primary else muted,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
         var open by remember { mutableStateOf(false) }

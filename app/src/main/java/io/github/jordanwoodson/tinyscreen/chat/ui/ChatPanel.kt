@@ -113,6 +113,7 @@ import io.github.jordanwoodson.tinyscreen.chat.PaidEvent
 import io.github.jordanwoodson.tinyscreen.chat.PollState
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.ui.LocalChatDensity
 import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
 import java.text.SimpleDateFormat
@@ -290,6 +291,7 @@ fun NativeChat(
         blurTaggedLinks = settings.blurTaggedLinks,
         inlineLinkPreviews = settings.inlineLinkPreviews,
         playingTtsUrl = playingTtsUrl,
+        density = LocalChatDensity.current,
     )
     val currentOpenEmbed by rememberUpdatedState(onOpenEmbed)
     val currentOpenUrl by rememberUpdatedState(onOpenUrl)

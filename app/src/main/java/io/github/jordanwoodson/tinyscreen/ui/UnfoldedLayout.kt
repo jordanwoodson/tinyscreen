@@ -125,6 +125,9 @@ internal fun UnfoldedLayout(
     chatOnLeft: Boolean,
     chatWidthFraction: Float,
     onChatWidth: (Float) -> Unit,
+    detailsWidthFraction: Float = DETAILS_SHARE,
+    videoHeightRatio: Float = 9f / 16f,
+    compactDetails: Boolean = false,
     stream: @Composable (Modifier) -> Unit,
     /** Badges, title, buttons and top embeds; null in Cinema Mode. */
     details: (@Composable (Modifier) -> Unit)?,
@@ -219,10 +222,11 @@ internal fun UnfoldedLayout(
                 }
                 val columnWidth = (width - chatWidth - handleWidth).coerceAtLeast(0)
                 // Without the details the column is the video's alone, centred like a player
+                val minDetails = (if (compactDetails) MIN_COMPACT_DETAILS_HEIGHT else MIN_DETAILS_HEIGHT).roundToPx()
                 val videoHeight = if (detailsPart == null) {
                     height
                 } else {
-                    (columnWidth * 9f / 16f).roundToInt().coerceAtMost((height - MIN_DETAILS_HEIGHT.roundToPx()).coerceAtLeast(0))
+                    (columnWidth * videoHeightRatio).roundToInt().coerceAtMost((height - minDetails).coerceAtLeast(0))
                 }
                 val columnX = if (chatOnLeft) chatWidth + handleWidth else 0
                 val chatX = if (chatOnLeft) 0 else columnWidth + handleWidth
@@ -231,15 +235,17 @@ internal fun UnfoldedLayout(
                 chatBox = IntRect(chatX, 0, chatX + chatWidth, height)
             } else {
                 val foldY = fold?.takeIf { it.horizontal }?.let { it.position - origin.y }
-                // The whole width at 16:9, or everything above the fold. The keyboard takes its height
+                // The whole width at the chosen ratio, or everything above the fold. The keyboard takes its height
                 // from the video rather than squeezing chat down to its input.
-                val videoHeight = (foldY ?: (width * 9f / 16f).roundToInt())
+                val videoHeight = (foldY ?: (width * videoHeightRatio).roundToInt())
                     .coerceAtMost((height - MIN_CHAT_HEIGHT.roundToPx()).coerceAtLeast(0))
                     .coerceAtLeast(0)
                 val detailsWidth = if (detailsPart == null) {
                     0
                 } else {
-                    (width * DETAILS_SHARE).roundToInt().coerceIn(MIN_DETAILS_WIDTH.roundToPx(), MAX_DETAILS_WIDTH.roundToPx()).coerceAtMost(width / 2)
+                    val minW = MIN_DETAILS_WIDTH.roundToPx()
+                    val maxW = maxOf(MAX_DETAILS_WIDTH.roundToPx(), width / 2)
+                    (width * detailsWidthFraction).roundToInt().coerceIn(minW, maxW).coerceAtMost(width / 2)
                 }
                 val chatWidth = width - detailsWidth
                 val detailsX = if (chatOnLeft) chatWidth else 0
@@ -283,10 +289,11 @@ private val MIN_VIDEO_WIDTH = 360.dp
 
 /** Under the video in the side-by-side layout: the badges, title and buttons at least. */
 private val MIN_DETAILS_HEIGHT = 140.dp
+private val MIN_COMPACT_DETAILS_HEIGHT = 88.dp
 
 /** Chat's tabs, a few lines and its input, which is what's left of it over the keyboard. */
 private val MIN_CHAT_HEIGHT = 280.dp
 
 private const val DETAILS_SHARE = 0.35f
-private val MIN_DETAILS_WIDTH = 260.dp
+private val MIN_DETAILS_WIDTH = 200.dp
 private val MAX_DETAILS_WIDTH = 340.dp

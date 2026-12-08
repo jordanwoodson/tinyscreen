@@ -123,6 +123,7 @@ fun computePortraitLayout(
     minChatHeight: Int,
     minVideoHeight: Int,
     minChatWithMiniBar: Int,
+    videoHeightRatio: Float = 9f / 16f,
 ): PortraitArrangement {
     if (height <= 0) return PortraitArrangement(0, false, false, false, 0)
     if (chatOnly) {
@@ -138,7 +139,11 @@ fun computePortraitLayout(
             chatHeight = (height - miniUsed - embedsUsed).coerceAtLeast(0),
         )
     }
-    val idealVideo = (width * 9L / 16L).toInt().coerceAtLeast(0)
+    val idealVideo = if (videoHeightRatio == 9f / 16f) {
+        (width * 9L / 16L).toInt().coerceAtLeast(0)
+    } else {
+        (width * videoHeightRatio).toInt().coerceAtLeast(0)
+    }
     if (keyboardOpen) {
         // While typing (or using the inline emote tray), collapse stream details and top embeds
         // and let the keyboard borrow height from the video so chat never disappears.

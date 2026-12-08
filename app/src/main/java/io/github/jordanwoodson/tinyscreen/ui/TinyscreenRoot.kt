@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Menu
@@ -117,6 +118,12 @@ import io.github.jordanwoodson.tinyscreen.chat.ui.ChatHost
 import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.player.VideoPlayer
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.ChatBarPosition
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
+import io.github.jordanwoodson.tinyscreen.settings.ChatSide
+import io.github.jordanwoodson.tinyscreen.settings.PortraitDetailsBar
+import io.github.jordanwoodson.tinyscreen.settings.UiMode
+import io.github.jordanwoodson.tinyscreen.settings.UnfoldedArrangement
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import io.github.jordanwoodson.tinyscreen.ui.theme.TinyscreenTheme
@@ -129,6 +136,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 
 internal val LocalPanelsVisible = compositionLocalOf { true }
+internal val LocalChatDensity = compositionLocalOf { ChatDensity.Normal }
 
 /** Screens drawn over the main screen, which stays composed underneath. */
 private enum class Overlay { Settings, Login, Whispers }
@@ -317,6 +325,7 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                                         }
                                     },
                                     onBack = { overlay = null },
+                                    activeUiMode = if (shape.large) UiMode.Unfolded else UiMode.Normal,
                                 )
                             }
                             // Handles Back itself, to go back a page first
@@ -388,10 +397,15 @@ private fun MainScreen(
     var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
     var cinema by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
+    var layoutSheetOpen by rememberSaveable { mutableStateOf(false) }
     val showUsersState = remember { mutableIntStateOf(0) }
     val toggleSearchState = remember { mutableIntStateOf(0) }
     var emoteTrayOpen by remember { mutableStateOf(false) }
-    val layout = shape.layout(chatBeside = settings.unfoldedChatBeside)
+    val normalUi = settings.normalUi
+    val unfoldedUi = settings.unfoldedUi
+    val layout = shape.layout(chatBeside = unfoldedUi.arrangement == UnfoldedArrangement.Beside)
+    val isUnfolded = layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside
+    val activeChatDensity = if (isUnfolded) unfoldedUi.chatDensity else normalUi.chatDensity
 
     LaunchedEffect(Unit) {
         activity.shortcutActions.collect { action ->
@@ -457,6 +471,15 @@ private fun MainScreen(
                 modifier = modifier,
             )
         }
+    }
+
+    if (layoutSheetOpen && !inPip) {
+        UiLayoutSheet(
+            settings = settings,
+            activeMode = if (shape.large) UiMode.Unfolded else UiMode.Normal,
+            onChange = { graph.settings.launchUpdate(graph.scope, it) },
+            onDismiss = { layoutSheetOpen = false },
+        )
     }
 
     if (browseOpen && !inPip) {
@@ -584,6 +607,7 @@ private fun MainScreen(
     ) {
         // Not a Scaffold: it composes its content during measure, in a separate composition, and the
         // stream and chat slots must stay in this one to move between layouts with their state
+        CompositionLocalProvider(LocalChatDensity provides activeChatDensity) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (inPip) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -591,34 +615,79 @@ private fun MainScreen(
                     // Chat stays loaded behind the picture-in-picture window
                     chat(Modifier.fillMaxSize().composedButHidden(), ChatBar(openMenu, reconnect, dgg = dggHeader))
                 }
-            } else if (layout == ScreenLayout.Stacked || layout == ScreenLayout.Beside) {
+            } else if (isUnfolded) {
                 val embeds by vm.embeds.collectAsState()
                 val vods by vm.vods.collectAsState()
                 val videos by vm.videos.collectAsState()
                 val content by vm.content.collectAsState()
                 val secondary by vm.secondaryEmbed.collectAsState()
+                val effectiveCinema = cinema || !unfoldedUi.showDetailsPane
                 val items = buildList {
-                    add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema) { cinema = !cinema })
+                    add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize) { layoutSheetOpen = true })
+                    add(
+                        ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = effectiveCinema) {
+                            if (!unfoldedUi.showDetailsPane) {
+                                cinema = false
+                                graph.settings.launchUpdate(graph.scope) {
+                                    it.copy(unfoldedUi = it.unfoldedUi.copy(showDetailsPane = true))
+                                }
+                            } else {
+                                cinema = !cinema
+                            }
+                        },
+                    )
                     // Half open, the fold decides; flat, it's a choice between a bigger video and more chat
                     if (shape.canChooseUnfolded) {
                         add(
-                            if (layout == ScreenLayout.Beside) ChatBarItem("Chat under video", Icons.Filled.ViewAgenda) { graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatBeside = false) } }
-                            else ChatBarItem("Chat beside video", Icons.AutoMirrored.Filled.ViewSidebar) { graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatBeside = true) } },
+                            if (layout == ScreenLayout.Beside) {
+                                ChatBarItem("Chat under video", Icons.Filled.ViewAgenda) {
+                                    graph.settings.launchUpdate(graph.scope) {
+                                        it.copy(unfoldedUi = it.unfoldedUi.copy(arrangement = UnfoldedArrangement.Stacked))
+                                    }
+                                }
+                            } else {
+                                ChatBarItem("Chat beside video", Icons.AutoMirrored.Filled.ViewSidebar) {
+                                    graph.settings.launchUpdate(graph.scope) {
+                                        it.copy(unfoldedUi = it.unfoldedUi.copy(arrangement = UnfoldedArrangement.Beside))
+                                    }
+                                }
+                            },
                         )
                     }
-                    add(ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) { graph.settings.launchUpdate(graph.scope) { it.copy(chatOnLeft = !it.chatOnLeft) } })
+                    add(
+                        ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) {
+                            graph.settings.launchUpdate(graph.scope) {
+                                val nextSide = if (it.unfoldedUi.chatSide == ChatSide.Left) ChatSide.Right else ChatSide.Left
+                                it.copy(unfoldedUi = it.unfoldedUi.copy(chatSide = nextSide))
+                            }
+                        },
+                    )
                 }
-                val bar = ChatBar(openMenu, reconnect, items, dgg = dggHeader)
+                val bar = ChatBar(
+                    onMenu = openMenu,
+                    onReconnect = reconnect,
+                    items = items,
+                    dgg = dggHeader,
+                    barAtBottom = unfoldedUi.chatBarPosition == ChatBarPosition.Bottom,
+                    showInlineActions = unfoldedUi.showInlineChatActions,
+                )
                 UnfoldedLayout(
                     layout = layout,
                     fold = shape.fold,
                     cutouts = activity.cutouts.value.map { IntRect(it.left, it.top, it.right, it.bottom) },
                     immersive = fullscreen,
-                    chatOnLeft = settings.chatOnLeft,
-                    chatWidthFraction = settings.unfoldedChatWidthFraction,
-                    onChatWidth = { f -> graph.settings.launchUpdate(graph.scope) { it.copy(unfoldedChatWidthFraction = f) } },
+                    chatOnLeft = unfoldedUi.chatSide == ChatSide.Left,
+                    chatWidthFraction = unfoldedUi.chatWidthFraction,
+                    onChatWidth = { f ->
+                        graph.settings.launchUpdate(graph.scope) {
+                            it.copy(unfoldedUi = it.unfoldedUi.copy(chatWidthFraction = f).sanitized())
+                        }
+                    },
+                    detailsWidthFraction = unfoldedUi.detailsWidthFraction,
+                    videoHeightRatio = unfoldedUi.videoHeight.heightOverWidth,
+                    compactDetails = !unfoldedUi.showBrowsePane,
                     stream = { stream(it, StreamSlot(fullscreen = fullscreen)) },
-                    details = if (cinema) {
+                    details = if (effectiveCinema) {
                         null
                     } else {
                         { modifier ->
@@ -640,17 +709,19 @@ private fun MainScreen(
                                         onOpenUrl = openUrl,
                                     )
                                 }
-                                // The rest of the column is for what else there is to watch
-                                BrowsePane(
-                                    embeds = embeds.takeIf { settings.showTopEmbeds },
-                                    vods = vods,
-                                    videos = videos,
-                                    current = content.embed,
-                                    onSelect = openEmbed,
-                                    onOpenLink = { vm.openLink(it) },
-                                    onSecondary = { vm.setSecondaryEmbed(it) },
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                )
+                                if (unfoldedUi.showBrowsePane) {
+                                    // The rest of the column is for what else there is to watch
+                                    BrowsePane(
+                                        embeds = embeds.takeIf { unfoldedUi.showTopEmbeds },
+                                        vods = vods,
+                                        videos = videos,
+                                        current = content.embed,
+                                        onSelect = openEmbed,
+                                        onOpenLink = { vm.openLink(it) },
+                                        onSecondary = { vm.setSecondaryEmbed(it) },
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
                     },
@@ -664,6 +735,7 @@ private fun MainScreen(
                     settings = settings,
                     cinema = cinema,
                     onCinema = { cinema = !cinema },
+                    onLayoutPresets = { layoutSheetOpen = true },
                     onMenu = openMenu,
                     onReconnect = reconnect,
                     dgg = dggHeader,
@@ -680,8 +752,18 @@ private fun MainScreen(
                     cinema = cinema,
                     chatOnly = chatOnly,
                     emoteTrayOpen = emoteTrayOpen,
-                    onCinema = { cinema = !cinema },
+                    onCinema = {
+                        if (normalUi.detailsBar == PortraitDetailsBar.Hidden) {
+                            cinema = false
+                            graph.settings.launchUpdate(graph.scope) {
+                                it.copy(normalUi = it.normalUi.copy(detailsBar = PortraitDetailsBar.Compact))
+                            }
+                        } else {
+                            cinema = !cinema
+                        }
+                    },
                     onChatOnly = { chatOnly = it },
+                    onLayoutPresets = { layoutSheetOpen = true },
                     onOpenEmbed = openEmbed,
                     onBookmark = { bookmarkDialogOpen = true },
                     onMenu = openMenu,
@@ -691,6 +773,7 @@ private fun MainScreen(
                     chat = chat,
                 )
             }
+        }
         }
     }
 }
@@ -715,6 +798,7 @@ private fun PortraitLayout(
     emoteTrayOpen: Boolean,
     onCinema: () -> Unit,
     onChatOnly: (Boolean) -> Unit,
+    onLayoutPresets: () -> Unit,
     onOpenEmbed: (Embed) -> Unit,
     onBookmark: () -> Unit,
     onMenu: () -> Unit,
@@ -723,11 +807,14 @@ private fun PortraitLayout(
     stream: @Composable (Modifier, StreamSlot) -> Unit,
     chat: @Composable (Modifier, ChatBar) -> Unit,
 ) {
+    val normalUi = settings.normalUi
+    val effectiveCinema = cinema || normalUi.detailsBar == PortraitDetailsBar.Hidden
     val imeVisible = WindowInsets.isImeVisible
     val keyboardOpen = imeVisible || emoteTrayOpen
     val items = buildList {
+        add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
         // Cinema Mode hides the stream details, which chat-only mode has already put away
-        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
+        if (!chatOnly) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = effectiveCinema, onClick = onCinema))
         add(
             if (chatOnly) ChatBarItem("Show video", Icons.Filled.SmartDisplay) { onChatOnly(false) }
             else ChatBarItem("Chat only", Icons.Filled.TvOff) { onChatOnly(true) },
@@ -738,7 +825,15 @@ private fun PortraitLayout(
     } else {
         ChatBarItem("Chat only", Icons.Filled.TvOff, checked = false) { onChatOnly(true) }
     }
-    val bar = ChatBar(onMenu, onReconnect, items, dgg = dgg, quickAction = quickToggle)
+    val bar = ChatBar(
+        onMenu = onMenu,
+        onReconnect = onReconnect,
+        items = items,
+        dgg = dgg,
+        quickAction = quickToggle,
+        barAtBottom = normalUi.chatBarPosition == ChatBarPosition.Bottom,
+        showInlineActions = normalUi.showInlineChatActions,
+    )
 
     Column(
         Modifier
@@ -761,12 +856,18 @@ private fun PortraitLayout(
                 Box(Modifier.layoutId(PortraitPart.MiniBar)) {
                     MiniPlayerBar(vm = vm, webEmbed = webEmbed, onExpand = { onChatOnly(false) })
                 }
-                if (!cinema) {
+                if (!effectiveCinema) {
                     Box(Modifier.layoutId(PortraitPart.Controls)) {
-                        StreamControlsFor(vm, host, activity, collapsible = true, onBookmark = onBookmark)
+                        StreamControlsFor(
+                            vm,
+                            host,
+                            activity,
+                            collapsible = normalUi.detailsBar == PortraitDetailsBar.Compact,
+                            onBookmark = onBookmark,
+                        )
                     }
                 }
-                if (settings.showTopEmbeds) {
+                if (normalUi.showTopEmbeds) {
                     val embeds by vm.embeds.collectAsState()
                     val content by vm.content.collectAsState()
                     Box(Modifier.layoutId(PortraitPart.TopEmbeds)) {
@@ -810,6 +911,7 @@ private fun PortraitLayout(
                 minChatHeight = minChatPx,
                 minVideoHeight = 96.dp.roundToPx(),
                 minChatWithMiniBar = 200.dp.roundToPx(),
+                videoHeightRatio = normalUi.videoSize.heightOverWidth,
             )
 
             // Stream stays composed even when collapsed to 0 height so playback never reloads
@@ -961,9 +1063,13 @@ private fun StreamArea(
     val adBreak by io.github.jordanwoodson.tinyscreen.player.AdBreakMonitor.active.collectAsState()
     val skippedSponsor by vm.skippedSponsor.collectAsState()
     // The landscape layout offers a chat toggle on the player
-    val chatVisible = if (slot.chatToggle) settings.landscapeChatVisible else null
+    val chatVisible = if (slot.chatToggle) settings.normalUi.landscapeChatVisible else null
     val onToggleChat = if (slot.chatToggle) {
-        { graph.settings.launchUpdate(graph.scope) { it.copy(landscapeChatVisible = !it.landscapeChatVisible) } }
+        {
+            graph.settings.launchUpdate(graph.scope) {
+                it.copy(normalUi = it.normalUi.copy(landscapeChatVisible = !it.normalUi.landscapeChatVisible))
+            }
+        }
     } else {
         null
     }
@@ -1041,7 +1147,8 @@ private fun StreamArea(
         // The native player's own controls bring chat and the menu back; anything else showing here
         // (a web player, the offline or blocked screens) needs them offered separately
         if (chatHidden && !nativePlayer && !inPip && onToggleChat != null) {
-            Column(Modifier.align(if (settings.chatOnLeft) Alignment.CenterStart else Alignment.CenterEnd)) {
+            val left = settings.normalUi.landscapeChatSide == ChatSide.Left
+            Column(Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)) {
                 onMenu?.let { FloatingBarButton(Icons.Filled.Menu, "Menu", onClick = it) }
                 FloatingBarButton(Icons.AutoMirrored.Filled.Chat, "Show chat", onClick = onToggleChat)
             }
@@ -1104,6 +1211,7 @@ private fun LandscapeLayout(
     settings: AppSettings,
     cinema: Boolean,
     onCinema: () -> Unit,
+    onLayoutPresets: () -> Unit,
     onMenu: () -> Unit,
     onReconnect: (() -> Unit)?,
     dgg: DggHeaderActions,
@@ -1113,13 +1221,21 @@ private fun LandscapeLayout(
 ) {
     val activity = LocalContext.current as MainActivity
     val graph = (activity.application as TinyscreenApp).graph
-    val chatVisible = settings.landscapeChatVisible
-    val toggleChat = { graph.settings.launchUpdate(graph.scope) { it.copy(landscapeChatVisible = !it.landscapeChatVisible) } }
-    var dragFraction by remember { mutableFloatStateOf(settings.chatWidthFraction) }
+    val normalUi = settings.normalUi
+    val chatVisible = normalUi.landscapeChatVisible
+    val chatOnLeft = normalUi.landscapeChatSide == ChatSide.Left
+    val toggleChat = {
+        graph.settings.launchUpdate(graph.scope) {
+            it.copy(normalUi = it.normalUi.copy(landscapeChatVisible = !it.normalUi.landscapeChatVisible))
+        }
+    }
+    var dragFraction by remember(normalUi.landscapeChatWidthFraction) { mutableFloatStateOf(normalUi.landscapeChatWidthFraction) }
     var totalWidth by remember { mutableIntStateOf(0) }
     fun saveWidth() {
         val f = dragFraction
-        graph.settings.launchUpdate(graph.scope) { it.copy(chatWidthFraction = f) }
+        graph.settings.launchUpdate(graph.scope) {
+            it.copy(normalUi = it.normalUi.copy(landscapeChatWidthFraction = f).sanitized())
+        }
     }
     fun resizeBy(delta: Float) {
         dragFraction = (dragFraction + delta).coerceIn(ChatWidthRange)
@@ -1131,14 +1247,24 @@ private fun LandscapeLayout(
         onMenu = onMenu,
         onReconnect = onReconnect,
         items = buildList {
+            add(ChatBarItem("Layout & presets", Icons.Filled.DashboardCustomize, onClick = onLayoutPresets))
             // Only where it changes something: a phone held sideways has no stream details to hide
-            if (tall) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema, onClick = onCinema))
-            add(ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) { graph.settings.launchUpdate(graph.scope) { it.copy(chatOnLeft = !it.chatOnLeft) } })
+            if (tall) add(ChatBarItem("Cinema Mode", Icons.Filled.Tv, checked = cinema || !normalUi.landscapeShowControls, onClick = onCinema))
+            add(
+                ChatBarItem("Swap sides", Icons.Filled.SwapHoriz) {
+                    graph.settings.launchUpdate(graph.scope) {
+                        val nextSide = if (it.normalUi.landscapeChatSide == ChatSide.Left) ChatSide.Right else ChatSide.Left
+                        it.copy(normalUi = it.normalUi.copy(landscapeChatSide = nextSide))
+                    }
+                },
+            )
             add(ChatBarItem("Hide chat", Icons.Filled.Close, onClick = toggleChat))
         },
         dgg = dgg,
         // On a phone sideways with the keyboard up, reclaiming the tab strip keeps messages visible
         hideStrip = imeVisible && !tall,
+        barAtBottom = normalUi.chatBarPosition == ChatBarPosition.Bottom,
+        showInlineActions = normalUi.showInlineChatActions,
     )
 
     Box(modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
@@ -1148,7 +1274,7 @@ private fun LandscapeLayout(
             content = {
                 Column(Modifier.layoutId(LandscapePart.Stream)) {
                     stream(Modifier.weight(1f).fillMaxWidth(), StreamSlot(fullscreen = true, chatToggle = true, onMenu = onMenu))
-                    if (!cinema && tall) {
+                    if (!cinema && normalUi.landscapeShowControls && tall) {
                         StreamControlsFor(vm, host, activity)
                     }
                 }
@@ -1156,7 +1282,7 @@ private fun LandscapeLayout(
                     ChatWidthHandle(
                         fraction = dragFraction,
                         onDrag = { delta ->
-                            if (totalWidth > 0) resizeBy((if (settings.chatOnLeft) delta else -delta) / totalWidth)
+                            if (totalWidth > 0) resizeBy((if (chatOnLeft) delta else -delta) / totalWidth)
                         },
                         onDragStopped = { saveWidth() },
                         onStep = { resizeBy(it); saveWidth() },
@@ -1168,7 +1294,7 @@ private fun LandscapeLayout(
                             .background(MaterialTheme.colorScheme.background)
                             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)),
                     ) {
-                        if (settings.showTopEmbeds && !imeVisible) {
+                        if (normalUi.landscapeShowTopEmbeds && !imeVisible) {
                             val embeds by vm.embeds.collectAsState()
                             val content by vm.content.collectAsState()
                             TopEmbedsRow(embeds = embeds, current = content.embed, onSelect = { vm.setEmbed(it) })
@@ -1200,14 +1326,14 @@ private fun LandscapeLayout(
             val streamPanel = part(LandscapePart.Stream)!!.measure(Constraints.fixed(streamWidth, height))
             layout(width, height) {
                 hidden?.place(0, 0)
-                if (settings.chatOnLeft) {
+                if (chatOnLeft) {
                     chatPanel?.place(0, 0)
                     streamPanel.place(chatWidth + handleWidth, 0)
                 } else {
                     streamPanel.place(0, 0)
                     chatPanel?.place(streamWidth + handleWidth, 0)
                 }
-                handle?.let { placeChatHandle(it, if (settings.chatOnLeft) chatWidth else streamWidth, handleWidth) }
+                handle?.let { placeChatHandle(it, if (chatOnLeft) chatWidth else streamWidth, handleWidth) }
             }
         }
     }
