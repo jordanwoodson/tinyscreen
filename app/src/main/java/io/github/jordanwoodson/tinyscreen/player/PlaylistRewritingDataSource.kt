@@ -58,11 +58,13 @@ class PlaylistRewritingDataSource(
             bufferedUri = uri
             prefetched.toByteArray(Charsets.UTF_8)
         } else {
-            upstream.open(dataSpec)
             val out = ByteArrayOutputStream()
             val chunk = ByteArray(16 * 1024)
             var capped = false
+            // Closed even when opening fails: Media3 retries with this same source, and an upstream
+            // left open refuses the next open, which fails the player instead of retrying
             try {
+                upstream.open(dataSpec)
                 while (true) {
                     val read = upstream.read(chunk, 0, chunk.size)
                     if (read == C.RESULT_END_OF_INPUT) break

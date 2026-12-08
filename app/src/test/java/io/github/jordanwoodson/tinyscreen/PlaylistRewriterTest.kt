@@ -5,7 +5,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import io.github.jordanwoodson.tinyscreen.player.ChainedRewriter
 import io.github.jordanwoodson.tinyscreen.player.LiveHoldBack
 import io.github.jordanwoodson.tinyscreen.player.PlaylistRewriter
@@ -13,12 +15,15 @@ import io.github.jordanwoodson.tinyscreen.player.PlaylistRewritingDataSource
 import io.github.jordanwoodson.tinyscreen.player.liveEdgeThresholdMs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @OptIn(UnstableApi::class)
@@ -89,6 +94,42 @@ class PlaylistRewriterTest {
         }
         source.close()
         return out.toByteArray()
+    }
+
+    @Test
+    fun aPlaylistThatFailedToOpenCanBeRetriedOnTheSameSource() {
+        // Like DefaultDataSource: one open at a time, until close
+        val upstream = object : DataSource {
+            var opened = false
+            var failNext = true
+
+            override fun addTransferListener(transferListener: TransferListener) = Unit
+
+            override fun open(dataSpec: DataSpec): Long {
+                check(!opened)
+                opened = true
+                if (failNext) {
+                    failNext = false
+                    throw IOException("timeout")
+                }
+                return C.LENGTH_UNSET.toLong()
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = C.RESULT_END_OF_INPUT
+
+            override fun getUri(): Uri? = null
+
+            override fun close() {
+                opened = false
+            }
+        }
+        val source = PlaylistRewritingDataSource(upstream) { PlaylistRewriter { _, playlist -> playlist } }
+        val spec = DataSpec(uri)
+        assertThrows(IOException::class.java) { source.open(spec) }
+        source.close()
+        source.open(spec)
+        source.close()
+        assertFalse(upstream.opened)
     }
 
     @Test
