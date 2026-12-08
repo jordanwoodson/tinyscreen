@@ -118,6 +118,7 @@ import io.github.jordanwoodson.tinyscreen.settings.PlatformPreference
 import io.github.jordanwoodson.tinyscreen.settings.PlayerButton
 import io.github.jordanwoodson.tinyscreen.settings.PlayerControlsConfig
 import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
+import io.github.jordanwoodson.tinyscreen.settings.matchPlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.PortraitDetailsBar
 import io.github.jordanwoodson.tinyscreen.settings.PortraitVideoSize
 import io.github.jordanwoodson.tinyscreen.settings.Quality
@@ -1247,12 +1248,10 @@ private fun PlayerPresetRow(
     onSaveCurrent: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val matchedBuiltIn = PlayerPreset.matching(config)
-    val matchedCustom = if (matchedBuiltIn == null) {
-        customPresets.firstOrNull { config.matchesPreset(it.config) }
-    } else {
-        null
-    }
+    // The same choice as the player's own sheet: a saved preset that matches the whole setup wins
+    val match = matchPlayerPreset(config, customPresets)
+    val matchedBuiltIn = match.builtIn
+    val matchedCustom = match.custom
     val subtitle = when {
         matchedBuiltIn != null -> matchedBuiltIn.summary
         matchedCustom != null -> "Saved preset · ${matchedCustom.config.buttons.size} buttons, ${matchedCustom.config.seekStepSeconds}s seek"
