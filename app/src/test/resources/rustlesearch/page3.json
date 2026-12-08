@@ -1,0 +1,66 @@
+{
+ "type": "Success",
+ "error": null,
+ "data": {
+  "count": 0,
+  "countLimit": false,
+  "messages": [
+   {
+    "channel": "Destinygg",
+    "text": "wcat",
+    "ts": "2026-12-05T22:03:22.345Z",
+    "username": "kujhits",
+    "searchAfter": 1796508202345
+   },
+   {
+    "channel": "Destinygg",
+    "text": "oh hell nah Skip",
+    "ts": "2026-12-05T22:03:21.116Z",
+    "username": "galileothe1",
+    "searchAfter": 1796508201116
+   },
+   {
+    "channel": "Destinygg",
+    "text": "dancantstream are you excited for Hasan to start skin walking you with his critiques of the new twitch ceo?",
+    "ts": "2026-12-05T22:03:21.104Z",
+    "username": "landenvi",
+    "searchAfter": 1796508201104
+   },
+   {
+    "channel": "Destinygg",
+    "text": "wcat",
+    "ts": "2026-12-05T22:03:20.160Z",
+    "username": "chicken",
+    "searchAfter": 1796508200160
+   },
+   {
+    "channel": "Destinygg",
+    "text": "LifeIsGreat",
+    "ts": "2026-12-05T22:02:22.319Z",
+    "username": "tornadovernanda",
+    "searchAfter": 1796508142319
+   },
+   {
+    "channel": "Destinygg",
+    "text": "nathanW  + SNARKMAN  moment?",
+    "ts": "2026-12-05T22:02:22.127Z",
+    "username": "jack_massacre",
+    "searchAfter": 1796508142127
+   },
+   {
+    "channel": "Destinygg",
+    "text": "LifeIsGreat load",
+    "ts": "2026-12-05T22:02:21.907Z",
+    "username": "archdukecyan",
+    "searchAfter": 1796508141907
+   },
+   {
+    "channel": "Destinygg",
+    "text": "LifeIsGreat",
+    "ts": "2026-12-05T22:02:21.517Z",
+    "username": "peacemellow",
+    "searchAfter": 1796508141517
+   }
+  ]
+ }
+}
