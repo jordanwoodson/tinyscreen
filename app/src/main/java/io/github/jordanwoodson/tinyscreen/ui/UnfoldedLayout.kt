@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -147,8 +148,12 @@ internal fun UnfoldedLayout(
     var totalWidth by remember { mutableIntStateOf(0) }
     // The fold and the cutouts are given in window coordinates; the panes are laid out inside the system bars
     var origin by remember { mutableStateOf(IntOffset.Zero) }
+    val density = LocalDensity.current
+    // What the layout below really allows, so the grip stops where chat does and says what it shows
+    val widthRange = with(density) { besideChatWidthRange(totalWidth.toDp().value, ChatHandleGutter.value) }
+    val shownFraction = widthRange?.let { dragFraction.coerceIn(it) } ?: dragFraction
     fun resizeBy(fractionDelta: Float, save: Boolean) {
-        dragFraction = (dragFraction + fractionDelta).coerceIn(ChatWidthRange)
+        dragFraction = (shownFraction + fractionDelta).coerceIn(widthRange ?: ChatWidthRange)
         if (save) onChatWidth(dragFraction)
     }
 
@@ -177,7 +182,7 @@ internal fun UnfoldedLayout(
                     // Half open, the hinge is the divider
                     if (beside && fold == null && !chatAlone) {
                         ChatWidthHandle(
-                            fraction = dragFraction,
+                            fraction = shownFraction,
                             onDrag = { delta ->
                                 if (totalWidth > 0) resizeBy((if (chatOnLeft) delta else -delta) / totalWidth, save = false)
                             },
@@ -309,8 +314,8 @@ internal fun UnfoldedLayout(
     }
 }
 
-private val MIN_CHAT_WIDTH = 280.dp
-private val MIN_VIDEO_WIDTH = 360.dp
+private val MIN_CHAT_WIDTH = BESIDE_MIN_CHAT_DP.dp
+private val MIN_VIDEO_WIDTH = BESIDE_MIN_VIDEO_DP.dp
 
 /** Under the video in the side-by-side layout: the badges, title and buttons at least. */
 private val MIN_DETAILS_HEIGHT = 140.dp

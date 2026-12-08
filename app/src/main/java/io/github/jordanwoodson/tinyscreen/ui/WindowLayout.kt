@@ -225,3 +225,21 @@ fun Modifier.readableWidth(): Modifier = wrapContentWidth(Alignment.CenterHorizo
 internal fun stackedVideoHeight(foldY: Int?, width: Int, height: Int, ratio: Float, minChat: Int): Int =
     foldY?.coerceIn(0, height.coerceAtLeast(0))
         ?: (width * ratio).roundToInt().coerceAtMost((height - minChat).coerceAtLeast(0)).coerceAtLeast(0)
+
+/** Chat beside the video is at least this wide, to fit its tabs, names and input. */
+internal const val BESIDE_MIN_CHAT_DP = 280
+
+/** The video beside chat keeps at least this much width. */
+internal const val BESIDE_MIN_VIDEO_DP = 360
+
+/**
+ * The shares of a [widthDp] wide window that chat beside the video can really take: the saved share
+ * is held between chat's own minimum and the video's, and the grip between them takes [gutterDp].
+ * Null when there's no room to choose, and the layout fixes the width itself.
+ */
+internal fun besideChatWidthRange(widthDp: Float, gutterDp: Float = 8f): ClosedFloatingPointRange<Float>? {
+    if (widthDp <= 0f) return null
+    val low = maxOf(ChatWidthRange.start, BESIDE_MIN_CHAT_DP / widthDp)
+    val high = minOf(ChatWidthRange.endInclusive, (widthDp - BESIDE_MIN_VIDEO_DP - gutterDp) / widthDp)
+    return if (high - low >= 0.01f) low..high else null
+}

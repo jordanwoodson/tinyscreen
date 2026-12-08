@@ -6,6 +6,7 @@ import io.github.jordanwoodson.tinyscreen.ui.EdgeInsets
 import io.github.jordanwoodson.tinyscreen.ui.Fold
 import io.github.jordanwoodson.tinyscreen.ui.ScreenLayout
 import io.github.jordanwoodson.tinyscreen.ui.WindowShape
+import io.github.jordanwoodson.tinyscreen.ui.besideChatWidthRange
 import io.github.jordanwoodson.tinyscreen.ui.besideVideoHeight
 import io.github.jordanwoodson.tinyscreen.ui.clearOfCutouts
 import io.github.jordanwoodson.tinyscreen.ui.computePortraitLayout
@@ -311,5 +312,20 @@ class WindowLayoutTest {
         assertEquals(464, besideVideoHeight(width, height, 0.45f, minDetails, detailsContentHeight = 1800))
         // A short column still leaves the details their minimum
         assertEquals(500 - minDetails, besideVideoHeight(width, 500, 9f / 16f, minDetails))
+    }
+
+    @Test
+    fun `chat width slider covers only what beside layout can draw`() {
+        // The Fold's inner screen: chat keeps 280dp and the video 360dp plus the grip gutter
+        val inner = besideChatWidthRange(852f)!!
+        assertEquals(280f / 852f, inner.start, 0.001f)
+        assertEquals((852f - 360f - 8f) / 852f, inner.endInclusive, 0.001f)
+        // A wide tablet is limited by the slider's own bounds
+        val wide = besideChatWidthRange(2000f)!!
+        assertEquals(0.15f, wide.start, 0.001f)
+        assertEquals(0.7f, wide.endInclusive, 0.001f)
+        // Too narrow for both minimums: no range, so no slider
+        assertNull(besideChatWidthRange(600f))
+        assertNull(besideChatWidthRange(0f))
     }
 }

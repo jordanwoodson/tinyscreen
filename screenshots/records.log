@@ -159,3 +159,14 @@
   added: settings-search_phone.png
   added: settings-search_unfolded.png
 
+2026-12-08T05:05Z  Claude Code (1f625d1)
+  why: Unfolded chat column now has room for the inline Whispers and Users buttons (threshold 300dp)
+  changed: blocked_unfolded.png
+  changed: drawer_unfolded.png
+  changed: embed_unfolded.png
+  changed: history-empty_unfolded.png
+  changed: history_unfolded.png
+  changed: start-left-handed_unfolded.png
+  changed: start-light_unfolded.png
+  changed: start_unfolded.png
+

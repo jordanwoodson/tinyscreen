@@ -82,6 +82,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -370,7 +372,13 @@ private fun ChatTabStrip(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val density = LocalDensity.current
     var stripWidthDp by remember { mutableStateOf(400.dp) }
-    val showInlineActions = bar.showInlineActions && stripWidthDp >= 340.dp
+    // A phone-wide column has room for the actions; the tabs shrink to their icons below if needed
+    val showInlineActions = bar.showInlineActions && stripWidthDp >= 300.dp
+    // Shrink the tabs that aren't open to their icons only when their labels would push the last one
+    // out of sight: the menu and the ⋮ button take 80dp, each inline action 40dp more
+    val actionsWidth = 80f + if (showInlineActions) 40f * (2 + if (bar.quickAction != null) 1 else 0) else 0f
+    val compactTabs = tabs.size > 1 && tabs.sumOf { estimatedTabWidthDp(it).toDouble() } + 4f * (tabs.size - 1) >
+        stripWidthDp.value - actionsWidth
     val onDgg = tabs.getOrNull(selected) is ChatTab.Dgg
     val dgg = bar.dgg.takeIf { onDgg }
     Row(
@@ -389,7 +397,7 @@ private fun ChatTabStrip(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.forEachIndexed { i, tab -> TabChip(tab, selected = i == selected, onClick = { onSelect(i) }) }
+            tabs.forEachIndexed { i, tab -> TabChip(tab, selected = i == selected, compact = compactTabs, onClick = { onSelect(i) }) }
         }
         if (dgg != null && showInlineActions) {
             IconButton(onClick = dgg.onWhispers, modifier = Modifier.size(40.dp)) {
@@ -484,14 +492,27 @@ private fun ChatTabStrip(
     }
 }
 
+private fun tabLabel(tab: ChatTab): String = when (tab) {
+    ChatTab.Dgg -> "DGG"
+    is ChatTab.VodReplay -> "VOD Chat"
+    is ChatTab.Platform -> tab.label
+}
+
+/** A tab chip's width with its full label: padding, icon and about 6.5dp a character of 12sp text, at most 140dp. */
+private fun estimatedTabWidthDp(tab: ChatTab): Float = 37f + minOf(tabLabel(tab).length * 6.5f, 140f)
+
 @Composable
-private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
+private fun TabChip(tab: ChatTab, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
     val bring = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected) bring.bringIntoView() }
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val label = tabLabel(tab)
+    // In a narrow column the tabs that aren't open show only their icon, so every tab stays in sight
+    val iconOnly = compact && !selected && (tab !is ChatTab.Platform || platformIcon(tab.platform) != null)
     Row(
         Modifier
             .bringIntoViewRequester(bring)
+            .then(if (iconOnly) Modifier.semantics { contentDescription = label } else Modifier)
             // The chip stays compact; the space around it still counts as its touch target
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
@@ -505,19 +526,17 @@ private fun TabChip(tab: ChatTab, selected: Boolean, onClick: () -> Unit) {
             is ChatTab.VodReplay -> Icon(Icons.Filled.History, null, tint = fg, modifier = Modifier.size(14.dp))
             is ChatTab.Platform -> platformIcon(tab.platform)?.let { Icon(painterResource(it), null, tint = fg, modifier = Modifier.size(14.dp)) }
         }
-        Spacer(Modifier.width(5.dp))
-        Text(
-            when (tab) {
-                ChatTab.Dgg -> "DGG"
-                is ChatTab.VodReplay -> "VOD Chat"
-                is ChatTab.Platform -> tab.label
-            },
-            color = fg,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 140.dp),
-        )
+        if (!iconOnly) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                label,
+                color = fg,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = if (compact) 96.dp else 140.dp),
+            )
+        }
     }
 }
 

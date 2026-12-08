@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -749,21 +750,33 @@ private fun UnfoldedLayoutEditorRows(
     ) { label ->
         UnfoldedArrangement.entries.firstOrNull { it.label == label }?.let { v -> onUpdate { it.copy(arrangement = v) } }
     }
-    UiChipRow(
-        title = "Chat side",
-        subtitle = "Which side chat sits on in side-by-side and stacked layouts",
-        options = ChatSide.entries.map { it.label },
-        selected = config.chatSide.label,
-    ) { label ->
-        ChatSide.entries.firstOrNull { it.label == label }?.let { v -> onUpdate { it.copy(chatSide = v) } }
+    // Stacked Theater has no side column, so the side only matters beside the video or the details rail
+    if (config.arrangement == UnfoldedArrangement.Beside || config.showDetailsPane) {
+        UiChipRow(
+            title = "Chat side",
+            subtitle = "Which side chat sits on in side-by-side and stacked layouts",
+            options = ChatSide.entries.map { it.label },
+            selected = config.chatSide.label,
+        ) { label ->
+            ChatSide.entries.firstOrNull { it.label == label }?.let { v -> onUpdate { it.copy(chatSide = v) } }
+        }
     }
     if (config.arrangement == UnfoldedArrangement.Beside) {
-        UiSliderRow(
-            title = "Chat column width",
-            value = config.chatWidthFraction,
-            valueRange = 0.22f..0.62f,
-            onCommit = { f -> onUpdate { it.copy(chatWidthFraction = f) } },
-        )
+        // The range the layout can really draw on this window: chat and video keep their minimum widths
+        val window = LocalConfiguration.current
+        val widthRange = if (window.smallestScreenWidthDp >= 600) {
+            besideChatWidthRange(window.screenWidthDp.toFloat())
+        } else {
+            0.22f..0.62f
+        }
+        if (widthRange != null) {
+            UiSliderRow(
+                title = "Chat column width",
+                value = config.chatWidthFraction,
+                valueRange = widthRange,
+                onCommit = { f -> onUpdate { it.copy(chatWidthFraction = f) } },
+            )
+        }
     } else if (config.showDetailsPane) {
         UiSliderRow(
             title = "Details rail width",
