@@ -23,6 +23,22 @@ data class SponsorSegment(val startMs: Long, val endMs: Long, val category: Stri
         }
 }
 
+/** Undo lets the current segment play until the viewer seeks or plays past its bounds. */
+internal class SponsorSkips(private val segments: List<SponsorSegment>) {
+    private var undone: SponsorSegment? = null
+
+    fun undo(segment: SponsorSegment) { undone = segment }
+
+    fun leaveSegmentIfNeeded(positionMs: Long) {
+        undone?.let { if (positionMs !in it.startMs until it.endMs) undone = null }
+    }
+
+    fun segmentAt(positionMs: Long): SponsorSegment? {
+        leaveSegmentIfNeeded(positionMs)
+        return segments.firstOrNull { it != undone && positionMs in it.startMs until (it.endMs - 500) }
+    }
+}
+
 /**
  * Fetches SponsorBlock skip segments for YouTube VODs via the public API.
  * Fails silently (returns empty list) on 404 or network issues so playback is never affected.

@@ -15,6 +15,7 @@ import io.github.jordanwoodson.tinyscreen.player.RecentVod
 import io.github.jordanwoodson.tinyscreen.player.Recovery
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.SponsorBlock
+import io.github.jordanwoodson.tinyscreen.player.SponsorSkips
 import io.github.jordanwoodson.tinyscreen.player.SponsorSegment
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.player.VodBookmark
@@ -34,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,11 @@ internal fun Playback.pendingCheckpoint(embed: Embed?): PlaybackCheckpoint? = wh
     else -> null
 }
 
+internal fun sponsorVideoIds(playback: Flow<Playback>, enabled: Flow<Boolean>): Flow<String?> =
+    combine(playback, enabled) { playing, on ->
+        (playing as? Playback.Native)?.takeIf { on && !it.stream.isLive && it.embed.platform == "youtube" }?.embed?.id
+    }.distinctUntilChanged()
+
 internal fun Playback.Native.canFallBackToWeb(recovery: Recovery): Boolean =
     recovery == Recovery.GaveUp && !stream.isLive && embed.webEmbedUrl() != null
 
@@ -103,6 +110,9 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     val vodBookmarks = bookmarkStore.bookmarks
     private var historyClearedFor: Embed? = null
     private val historyListener = object : Player.Listener {
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            sponsorSkips.leaveSegmentIfNeeded(newPosition.positionMs)
+        }
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) savePosition()
@@ -130,11 +140,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     /** SponsorBlock segments for the active YouTube VOD and the latest auto-skip (for Undo). */
     data class SkippedSponsor(val segment: SponsorSegment, val fromMs: Long)
-    private var sponsorSegments: List<SponsorSegment> = emptyList()
-    private val suppressedSponsors = mutableSetOf<Long>()
+    private var sponsorSkips = SponsorSkips(emptyList())
+    private var sponsorVideo: String? = null
     private val _skippedSponsor = MutableStateFlow<SkippedSponsor?>(null)
     val skippedSponsor: StateFlow<SkippedSponsor?> = _skippedSponsor.asStateFlow()
-    private var sponsorJob: Job? = null
 
     /** Platform chosen for Destiny's own stream this session (Change Platform). */
     private val _currentPlatform = MutableStateFlow(saved.get<String>(KEY_PLATFORM))
@@ -191,6 +200,14 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     init {
         player.player.addListener(historyListener)
+        viewModelScope.launch {
+            sponsorVideoIds(_playback, settings.map { it.sponsorBlock }).collectLatest { video ->
+                sponsorVideo = video
+                sponsorSkips = SponsorSkips(emptyList())
+                _skippedSponsor.value = null
+                if (video != null) sponsorSkips = SponsorSkips(SponsorBlock.segmentsFor(video))
+            }
+        }
         viewModelScope.launch {
             combine(player.isPlaying, _playback) { playing, playback ->
                 playing && playback is Playback.Native && !playback.stream.isLive
@@ -313,7 +330,6 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
             player.stop()
         }
         _playback.value = resolving
-        loadSponsorSegments(embed)
         resolveJob = viewModelScope.launch {
             val result = try {
                 val entry = (content.value as? Content.Live)?.takeIf { it.embed == embed }?.entry
@@ -493,29 +509,11 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         }
     }
 
-    private fun loadSponsorSegments(embed: Embed) {
-        sponsorJob?.cancel()
-        sponsorSegments = emptyList()
-        suppressedSponsors.clear()
-        _skippedSponsor.value = null
-        if (embed.platform != "youtube" || !settings.value.sponsorBlock) return
-        sponsorJob = viewModelScope.launch {
-            val segments = SponsorBlock.segmentsFor(embed.id)
-            if (content.value.embed?.matches("youtube", embed.id) == true) {
-                sponsorSegments = segments
-            }
-        }
-    }
-
     private fun checkSponsorSkip() {
-        if (!settings.value.sponsorBlock) return
         val playback = _playback.value as? Playback.Native ?: return
-        if (playback.stream.isLive || playback.embed.platform != "youtube") return
-        val segments = sponsorSegments
-        if (segments.isEmpty()) return
+        if (!settings.value.sponsorBlock || playback.stream.isLive || !playback.embed.matches("youtube", sponsorVideo)) return
         val pos = player.player.currentPosition
-        val hit = segments.firstOrNull { pos in it.startMs until (it.endMs - 500) && it.startMs !in suppressedSponsors } ?: return
-        suppressedSponsors += hit.startMs
+        val hit = sponsorSkips.segmentAt(pos) ?: return
         player.player.seekTo(hit.endMs)
         _skippedSponsor.value = SkippedSponsor(hit, pos)
     }
@@ -523,6 +521,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     fun undoSponsorSkip() {
         val skipped = _skippedSponsor.value ?: return
         _skippedSponsor.value = null
+        sponsorSkips.undo(skipped.segment)
         player.player.seekTo(skipped.fromMs)
     }
 
