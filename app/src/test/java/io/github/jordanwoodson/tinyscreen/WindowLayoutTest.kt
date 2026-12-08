@@ -60,13 +60,16 @@ class WindowLayoutTest {
         val flat = inner.copy(barsDp = 64)
         assertTrue(flat.stackedFits(0.45f))
         assertTrue(flat.stackedFits(9f / 16f))
-        // A large video leaves chat too little under it, so chat goes beside
-        assertFalse(flat.stackedFits(0.68f))
-        assertFalse(flat.canChooseUnfolded(0.68f))
-        assertEquals(ScreenLayout.Beside, flat.layout(chatBeside = false, videoHeightRatio = 0.68f))
+        // A large video shrinks to keep chat's minimum, so it fits wherever 16:9 does
+        assertTrue(flat.stackedFits(0.68f))
+        assertTrue(flat.canChooseUnfolded(0.68f))
+        assertEquals(ScreenLayout.Stacked, flat.layout(chatBeside = false, videoHeightRatio = 0.68f))
         assertEquals(ScreenLayout.Stacked, flat.layout(chatBeside = false, videoHeightRatio = 0.45f))
-        // The bars count: without them the same video fits
-        assertTrue(inner.stackedFits(0.68f))
+        // The bars count: a short wide window fits chat under a compact video only without them
+        val wide = WindowShape(widthDp = 1000, heightDp = 800)
+        assertTrue(wide.stackedFits(0.45f))
+        assertFalse(wide.copy(barsDp = 64).stackedFits(0.45f))
+        assertFalse(wide.stackedFits(9f / 16f))
     }
 
     @Test

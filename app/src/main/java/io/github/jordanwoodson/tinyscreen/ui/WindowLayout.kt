@@ -28,10 +28,11 @@ data class WindowShape(val widthDp: Int = 0, val heightDp: Int = 0, val fold: Fo
 
     /**
      * A full-width video at [videoHeightRatio] (height over width) still leaves chat enough of the
-     * height between the system bars beneath it.
+     * height between the system bars beneath it. A taller choice than 16:9 counts as 16:9: the stacked
+     * layout shrinks it to keep chat's minimum, so it never needs more room than that.
      */
     fun stackedFits(videoHeightRatio: Float = DEFAULT_RATIO): Boolean =
-        heightDp - barsDp - widthDp * videoHeightRatio >= STACKED_MIN_BELOW_DP
+        heightDp - barsDp - widthDp * minOf(videoHeightRatio, DEFAULT_RATIO) >= STACKED_MIN_BELOW_DP
 
     /** Flat and roomy either way, so which unfolded layout to use is the user's choice. */
     fun canChooseUnfolded(videoHeightRatio: Float = DEFAULT_RATIO): Boolean =
