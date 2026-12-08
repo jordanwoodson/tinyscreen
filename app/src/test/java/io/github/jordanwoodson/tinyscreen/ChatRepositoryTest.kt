@@ -202,6 +202,30 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun dismissedPollKeepsVotesAndFinalResults() = runBlocking {
+        chat.receive("""POLLSTART {"question":"Which?","options":["A","B"]}""")
+        chat.dismissPoll()
+        chat.receive("""VOTECAST {"vote":2,"quantity":3}""")
+        chat.receive("""VOTECOUNTED {"vote":2}""")
+        assertNull(chat.poll.value)
+        chat.submit("/showpoll")
+        val running = requireNotNull(chat.poll.value)
+        assertEquals(listOf(0L, 3L), running.totals)
+        assertEquals(2, running.myVote)
+        assertFalse(running.canVote)
+
+        chat.dismissPoll()
+        chat.receive("""POLLSTOP {"totals":[4,5],"totalvotes":9}""")
+        assertNull(chat.poll.value)
+        chat.submit("/showpoll")
+        val ended = requireNotNull(chat.poll.value)
+        assertTrue(ended.ended)
+        assertFalse(ended.canVote)
+        assertEquals(listOf(4L, 5L), ended.totals)
+        assertEquals(9L, ended.totalVotes)
+    }
+
+    @Test
     fun hugeNumbersInCommandsDoNotCrash() = runBlocking {
         chat.receive("""ME {"id":1,"nick":"Jordan","roles":["MODERATOR"],"features":[]}""")
         chat.submit("/poll is this fine? yes or no 99999999999999999999999m")

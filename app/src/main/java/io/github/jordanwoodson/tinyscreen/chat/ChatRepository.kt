@@ -514,17 +514,17 @@ class ChatRepository(
             "POLLSTART" -> o?.let { startPoll(it, history) }
             "POLLSTOP" -> endPoll(silent = history, finalPayload = o)
             "VOTECAST" -> o?.let {
-                val poll = _poll.value ?: return@let
+                val poll = lastPoll?.takeUnless { it.ended } ?: return@let
                 val vote = it["vote"].long()?.toInt() ?: return@let
                 val qty = it["quantity"].long() ?: 1
                 if (vote !in 1..poll.totals.size) return@let
                 val totals = poll.totals.toMutableList().also { t -> t[vote - 1] += qty }
-                _poll.value = poll.copy(totals = totals, totalVotes = poll.totalVotes + qty)
+                updatePoll(poll.copy(totals = totals, totalVotes = poll.totalVotes + qty))
             }
             "VOTECOUNTED" -> o?.let {
                 votePending = false
-                val poll = _poll.value ?: return@let
-                _poll.value = poll.copy(myVote = it["vote"].long()?.toInt(), canVote = false)
+                val poll = lastPoll?.takeUnless { it.ended } ?: return@let
+                updatePoll(poll.copy(myVote = it["vote"].long()?.toInt(), canVote = false))
             }
             "DEATH" -> o?.let {
                 val user = parseUser(it)
@@ -774,7 +774,7 @@ class ChatRepository(
         }
         if (votePending && code != "alreadyvoted") {
             votePending = false
-            _poll.value?.takeIf { !it.ended }?.let { _poll.value = it.copy(canVote = true, myVote = null) }
+            lastPoll?.takeIf { !it.ended }?.let { updatePoll(it.copy(canVote = true, myVote = null)) }
         }
         when (code) {
             "banned" -> {
@@ -812,6 +812,11 @@ class ChatRepository(
 
     // --- Polls ---
 
+    private fun updatePoll(poll: PollState) {
+        lastPoll = poll
+        if (_poll.value != null) _poll.value = poll
+    }
+
     private fun startPoll(o: JsonObject, history: Boolean) {
         val options = (o["options"] as? JsonArray)?.mapNotNull { it.str() }.orEmpty()
         val totals = (o["totals"] as? JsonArray)?.map { it.long() ?: 0 } ?: List(options.size) { 0L }
@@ -832,13 +837,14 @@ class ChatRepository(
             myVote = o["myvote"].long()?.toInt()?.takeIf { it > 0 },
         )
         pollHideJob?.cancel()
+        votePending = false
         _poll.value = poll
         lastPoll = poll
         if (!history) info(InfoKind.Info, "A poll has been started. Type 1 or 2 in chat to participate.")
     }
 
     private fun endPoll(silent: Boolean, finalPayload: JsonObject? = null) {
-        val poll = _poll.value ?: return
+        val poll = lastPoll ?: return
         if (poll.ended) return
         // Hidden polls withhold counts during voting and deliver the final totals in POLLSTOP
         val finalTotals = (finalPayload?.get("totals") as? JsonArray)?.map { it.long() ?: 0L }
@@ -846,14 +852,14 @@ class ChatRepository(
         val finalTotalVotes = finalPayload?.get("totalvotes").long() ?: finalTotals.sum().coerceAtLeast(poll.totalVotes)
         val ended = poll.copy(totals = finalTotals, totalVotes = finalTotalVotes, ended = true, canVote = false)
         votePending = false
-        _poll.value = ended
-        lastPoll = ended
+        updatePoll(ended)
         if (!silent && ended.totalVotes > 0) {
             val winner = ended.totals.indices.maxByOrNull { ended.totals[it] } ?: 0
             val pct = ended.totals[winner] * 100 / ended.totalVotes.coerceAtLeast(1)
             info(InfoKind.Info, "The poll has ended. Option ${winner + 1} won with $pct% of the vote.")
         }
         pollHideJob?.cancel()
+        if (_poll.value == null) return
         pollHideJob = scope.launch {
             delay(7_000)
             if (_poll.value === ended) _poll.value = null
@@ -868,11 +874,11 @@ class ChatRepository(
 
     /** Votes once: the poll stops taking taps straight away rather than when the server confirms. */
     private fun castVote(option: Int): Boolean {
-        val poll = _poll.value ?: return false
+        val poll = lastPoll ?: return false
         if (!poll.canVote || poll.ended) return false
         if (!sendRaw("CASTVOTE", buildJsonObject { put("vote", option.toString()) })) return false
         votePending = true
-        _poll.value = poll.copy(canVote = false, myVote = option)
+        updatePoll(poll.copy(canVote = false, myVote = option))
         return true
     }
 
@@ -1406,7 +1412,7 @@ class ChatRepository(
             _loginRequests.tryEmit(Unit)
             return false
         }
-        val poll = _poll.value
+        val poll = lastPoll
         val n = text.toIntOrNull()
         if (poll != null && !poll.ended && n != null && n in 1..poll.options.size) {
             if (!poll.canVote) {
@@ -1737,8 +1743,8 @@ class ChatRepository(
         pollHideJob?.cancel()
         pollHideJob = null
         votePending = false
-        lastPoll = null
-        _poll.value = _poll.value?.copy(myVote = null, canVote = !_poll.value!!.ended)
+        lastPoll = _poll.value?.let { it.copy(myVote = null, canVote = !it.ended) }
+        _poll.value = lastPoll
         _censors.value = Censors()
         _dismissedPins.value = emptySet()
         _me.value = null
