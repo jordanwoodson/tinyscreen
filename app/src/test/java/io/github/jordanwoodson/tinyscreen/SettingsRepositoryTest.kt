@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
@@ -27,6 +28,8 @@ import io.github.jordanwoodson.tinyscreen.settings.PortraitVideoSize
 import io.github.jordanwoodson.tinyscreen.settings.Quality
 import io.github.jordanwoodson.tinyscreen.settings.SeparateNsflFilter
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
+import io.github.jordanwoodson.tinyscreen.settings.StoredSettings
+import io.github.jordanwoodson.tinyscreen.ui.readSettingsBackup
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
 import io.github.jordanwoodson.tinyscreen.settings.UnfoldedArrangement
@@ -69,7 +72,7 @@ class SettingsRepositoryTest {
         .also { scopes += it }
 
     private fun repository(scope: CoroutineScope = newScope()) = SettingsRepository(
-        PreferenceDataStoreFactory.create(corruptionHandler = settingsCorruptionHandler, migrations = listOf(SeparateNsflFilter), scope = scope) { file },
+        PreferenceDataStoreFactory.create(corruptionHandler = settingsCorruptionHandler, migrations = listOf(SeparateNsflFilter, StoredSettings), scope = scope) { file },
         scope,
     )
 
@@ -216,6 +219,7 @@ class SettingsRepositoryTest {
         }
         val repo = SettingsRepository(broken, newScope())
         assertEquals(AppSettings(), repo.current())
+        assertFalse(repo.importJson(repo.exportJson(custom)))
     }
 
     // Uses the app's own corruption handler. (The app's store itself can't be tested here: Robolectric
@@ -373,6 +377,97 @@ class SettingsRepositoryTest {
         assertTrue(repo.importJson(exported))
         assertEquals(custom, repo.current())
         assertFalse(repo.importJson("not valid json"))
+    }
+
+    @Test
+    fun rejectsUnrecognizedBackupsWithoutChangingSettings() = runBlocking {
+        val repo = repository()
+        repo.update { custom }
+        val invalidFiles = listOf(
+            "{}", "[]", """{"unrelated":true}""", """{"theme":"forest"}""",
+            """{"tinyscreenSettingsVersion":2,"pureBlack":false}""",
+        )
+        for (invalid in invalidFiles) {
+            assertFalse(repo.importJson(invalid))
+            assertEquals(custom, repo.current())
+        }
+        assertTrue(repo.importJson(repo.exportJson(AppSettings())))
+        assertEquals(AppSettings(), repo.current())
+    }
+
+    @Test
+    fun oldBackupLayoutAndPaletteSurviveImport() = runBlocking {
+        val repo = repository()
+        assertTrue(repo.importJson("""{
+            "dynamicColor":false, "chatOnLeft":true, "chatWidthFraction":0.42, "landscapeChatVisible":false,
+            "unfoldedChatBeside":false, "unfoldedChatWidthFraction":0.46, "showTopEmbeds":false
+        }"""))
+        val settings = repo.current()
+        assertEquals(AppTheme.Dgg, settings.theme)
+        assertEquals(NormalUiConfig(
+            landscapeChatSide = ChatSide.Left, landscapeChatWidthFraction = 0.42f, landscapeChatVisible = false,
+            showTopEmbeds = false, landscapeShowTopEmbeds = false,
+        ), settings.normalUi)
+        assertEquals(UnfoldedUiConfig(
+            arrangement = UnfoldedArrangement.Stacked, chatSide = ChatSide.Left, chatWidthFraction = 0.46f,
+            showTopEmbeds = false,
+        ), settings.unfoldedUi)
+        assertTrue(repo.importJson("""{"theme":"Nord","normalUi":{},"unfoldedUi":{},"dynamicColor":false,"chatOnLeft":true}"""))
+        assertEquals(AppSettings(theme = AppTheme.Nord), repo.current())
+    }
+
+    @Test
+    fun importingClampsNumbersInSettingsAndSavedPresets() = runBlocking {
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val repo = SettingsRepository(store, scope)
+        assertTrue(repo.importJson("""{
+            "chatFontScale":-3, "chatLines":2147483647, "darkStartMinutes":1440, "darkEndMinutes":-1,
+            "normalUi":{"landscapeChatWidthFraction":100}, "unfoldedUi":{"detailsWidthFraction":-3},
+            "customNormalUiPresets":[{"id":"n","name":"N","config":{"landscapeChatWidthFraction":100}}],
+            "customUnfoldedUiPresets":[{"id":"u","name":"U","config":{"detailsWidthFraction":-3}}],
+            "customPlayerPresets":[{"id":"p","name":"P","config":{"audioBoostDb":20}}],
+            "playerControls":{"audioBoostDb":20}
+        }"""))
+        val settings = repo.current()
+        assertEquals(0.75f, store.data.first()[floatPreferencesKey("chat_font_scale")])
+        assertEquals(1000, settings.chatLines)
+        assertEquals(0, settings.darkStartMinutes)
+        assertEquals(1439, settings.darkEndMinutes)
+        assertEquals(0.70f, settings.normalUi.landscapeChatWidthFraction)
+        assertEquals(settings.normalUi, settings.customNormalUiPresets.single().config)
+        assertEquals(0.22f, settings.unfoldedUi.detailsWidthFraction)
+        assertEquals(settings.unfoldedUi, settings.customUnfoldedUiPresets.single().config)
+        assertEquals(12, settings.playerControls.audioBoostDb)
+        assertEquals(settings.playerControls, settings.customPlayerPresets.single().config)
+    }
+
+    @Test
+    fun repairsPreviouslyStoredNumbersOnFirstRead() = runBlocking {
+        val old = newScope()
+        val scale = floatPreferencesKey("chat_font_scale")
+        val lines = intPreferencesKey("chat_lines")
+        PreferenceDataStoreFactory.create(scope = old) { file }.edit {
+            it[scale] = Float.NaN
+            it[lines] = Int.MIN_VALUE
+        }
+        old.coroutineContext.job.cancelAndJoin()
+        val scope = newScope()
+        val store = PreferenceDataStoreFactory.create(migrations = listOf(StoredSettings), scope = scope) { file }
+        val repaired = SettingsRepository(store, scope).current()
+        assertEquals(1f, repaired.chatFontScale)
+        assertEquals(150, repaired.chatLines)
+        assertEquals(1f, store.data.first()[scale])
+        assertEquals(150, store.data.first()[lines])
+    }
+
+    @Test
+    fun documentImportEnforcesSizeLimitAndIdentifiesUnrelatedFiles() {
+        val valid = """{"pureBlack":true}""".padEnd(1024 * 1024)
+        assertTrue(valid.byteInputStream().readSettingsBackup().settings.pureBlack)
+        fun error(text: String) = runCatching { text.byteInputStream().readSettingsBackup() }.exceptionOrNull()?.message
+        assertEquals("Settings backup exceeds 1 MiB", error(valid + " "))
+        assertEquals("Not a Tinyscreen backup", error("""{"unrelated":true}"""))
     }
 
     @Test

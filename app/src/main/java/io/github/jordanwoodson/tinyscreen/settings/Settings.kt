@@ -25,6 +25,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import io.github.jordanwoodson.tinyscreen.net.Http
 import java.io.IOException
 import java.util.UUID
@@ -46,7 +52,7 @@ internal object SeparateNsflFilter : DataMigration<Preferences> {
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
-    produceMigrations = { listOf(SeparateNsflFilter) },
+    produceMigrations = { listOf(SeparateNsflFilter, StoredSettings) },
     corruptionHandler = settingsCorruptionHandler,
 )
 
@@ -292,8 +298,97 @@ data class AppSettings(
     }
 }
 
-class SettingsRepository(private val store: DataStore<Preferences>, scope: CoroutineScope) {
-    constructor(context: Context, scope: CoroutineScope) : this(context.dataStore, scope)
+private fun AppSettings.sanitized() = copy(
+    chatFontScale = if (chatFontScale.isNaN()) 1f else chatFontScale.coerceIn(CHAT_FONT_SCALE_RANGE),
+    chatLines = AppSettings.chatLineChoices.minBy { kotlin.math.abs(it.toLong() - chatLines) },
+    darkStartMinutes = ThemeSchedule.normalizeMinutes(darkStartMinutes),
+    darkEndMinutes = ThemeSchedule.normalizeMinutes(darkEndMinutes),
+    normalUi = normalUi.sanitized(),
+    unfoldedUi = unfoldedUi.sanitized(),
+    playerControls = playerControls.sanitized(),
+    customNormalUiPresets = customNormalUiPresets.map { it.copy(config = it.config.sanitized()) },
+    customUnfoldedUiPresets = customUnfoldedUiPresets.map { it.copy(config = it.config.sanitized()) },
+    customPlayerPresets = customPlayerPresets.map { it.copy(config = it.config.sanitized()) },
+)
+
+internal val CHAT_FONT_SCALE_RANGE = 0.75f..1.6f
+
+/** Earlier exports were plain settings objects, with layout options at the top level. */
+@Serializable
+private data class LegacyBackupFields(
+    val dynamicColor: Boolean = true,
+    val chatOnLeft: Boolean = false,
+    val chatWidthFraction: Float = NormalUiConfig().landscapeChatWidthFraction,
+    val landscapeChatVisible: Boolean = true,
+    val showTopEmbeds: Boolean = true,
+    val unfoldedChatBeside: Boolean = true,
+    val unfoldedChatWidthFraction: Float = UnfoldedUiConfig().chatWidthFraction,
+)
+
+/** A decoded backup, validated before the settings write begins. */
+class SettingsBackup private constructor(internal val settings: AppSettings) {
+    companion object {
+        private const val VERSION_KEY = "tinyscreenSettingsVersion"
+        private const val VERSION = 1
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        internal fun encode(settings: AppSettings): String = buildJsonObject {
+            put(VERSION_KEY, VERSION)
+            json.encodeToJsonElement(AppSettings.serializer(), settings).jsonObject.forEach { (key, value) -> put(key, value) }
+        }.toString()
+
+        internal fun decode(raw: String): SettingsBackup {
+            val fields = json.parseToJsonElement(raw) as? JsonObject
+                ?: throw IllegalArgumentException("Not a Tinyscreen backup")
+            val version = fields[VERSION_KEY]
+            val current = AppSettings.serializer()
+            val legacy = LegacyBackupFields.serializer()
+            if (version != null) {
+                require(version == JsonPrimitive(VERSION)) { "Unsupported Tinyscreen backup version" }
+            } else {
+                require(fields.keys.any {
+                    current.descriptor.getElementIndex(it) >= 0 || legacy.descriptor.getElementIndex(it) >= 0
+                }) { "Not a Tinyscreen backup" }
+            }
+            val settings = json.decodeFromJsonElement(current, fields)
+            if (version != null) return SettingsBackup(settings.sanitized())
+
+            val old = json.decodeFromJsonElement(legacy, fields)
+            val side = if (old.chatOnLeft) ChatSide.Left else ChatSide.Right
+            return SettingsBackup(settings.copy(
+                theme = if ("theme" !in fields && !old.dynamicColor) AppTheme.Dgg else settings.theme,
+                normalUi = if ("normalUi" in fields) settings.normalUi else settings.normalUi.copy(
+                    landscapeChatSide = side,
+                    landscapeChatWidthFraction = old.chatWidthFraction,
+                    landscapeChatVisible = old.landscapeChatVisible,
+                    showTopEmbeds = old.showTopEmbeds,
+                    landscapeShowTopEmbeds = old.showTopEmbeds,
+                ),
+                unfoldedUi = if ("unfoldedUi" in fields) settings.unfoldedUi else settings.unfoldedUi.copy(
+                    arrangement = if (old.unfoldedChatBeside) UnfoldedArrangement.Beside else UnfoldedArrangement.Stacked,
+                    chatSide = side,
+                    chatWidthFraction = old.unfoldedChatWidthFraction,
+                    showTopEmbeds = old.showTopEmbeds,
+                ),
+            ).sanitized())
+        }
+    }
+}
+
+/** Repair files written by earlier releases with unchecked imported values. */
+internal object StoredSettings : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean {
+        val settings = read(currentData)
+        return settings != settings.sanitized()
+    }
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val old = read(currentData)
+        return currentData.toMutablePreferences().also { writeDiff(it, old, old.sanitized()) }
+    }
+
+    override suspend fun cleanUp() = Unit
 
     private object Keys {
         val legacyDynamicColor = booleanPreferencesKey("dynamic_color")
@@ -361,43 +456,37 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val favoriteEmotes = stringPreferencesKey("favorite_emotes")
     }
 
-    val settings: StateFlow<AppSettings> = store.data
-        // A file that can't be read at all (rather than a damaged one) shows the defaults
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { it.toSettings() }
-        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
-
-    private fun Preferences.toSettings(): AppSettings {
+    fun read(prefs: Preferences): AppSettings = with(prefs) {
         val d = AppSettings()
         val resolvedTheme = this[Keys.theme]
             ?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() }
             ?: if (this[Keys.legacyDynamicColor] == false) AppTheme.Dgg else d.theme
         val legacyNormalUi = d.normalUi.copy(
             landscapeChatSide = if (this[Keys.legacyChatOnLeft] == true) ChatSide.Left else d.normalUi.landscapeChatSide,
-            landscapeChatWidthFraction = this[Keys.legacyChatWidth] ?: d.normalUi.landscapeChatWidthFraction,
+            landscapeChatWidthFraction = this[Keys.legacyChatWidth]?.takeUnless(Float::isNaN) ?: d.normalUi.landscapeChatWidthFraction,
             landscapeChatVisible = this[Keys.legacyLandscapeChatVisible] ?: d.normalUi.landscapeChatVisible,
             showTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.normalUi.showTopEmbeds,
             landscapeShowTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.normalUi.landscapeShowTopEmbeds,
-        ).sanitized()
+        )
         val resolvedNormalUi = this[Keys.normalUi]
-            ?.let { runCatching { Http.json.decodeFromString(NormalUiConfig.serializer(), it).sanitized() }.getOrNull() }
+            ?.let { runCatching { Http.json.decodeFromString(NormalUiConfig.serializer(), it) }.getOrNull() }
             ?: legacyNormalUi
         val legacyUnfoldedUi = d.unfoldedUi.copy(
             arrangement = if (this[Keys.legacyUnfoldedChatBesideVideo] == false) UnfoldedArrangement.Stacked else d.unfoldedUi.arrangement,
             chatSide = if (this[Keys.legacyChatOnLeft] == true) ChatSide.Left else d.unfoldedUi.chatSide,
-            chatWidthFraction = this[Keys.legacyUnfoldedChatWidth] ?: d.unfoldedUi.chatWidthFraction,
+            chatWidthFraction = this[Keys.legacyUnfoldedChatWidth]?.takeUnless(Float::isNaN) ?: d.unfoldedUi.chatWidthFraction,
             showTopEmbeds = this[Keys.legacyShowTopEmbeds] ?: d.unfoldedUi.showTopEmbeds,
-        ).sanitized()
+        )
         val resolvedUnfoldedUi = this[Keys.unfoldedUi]
-            ?.let { runCatching { Http.json.decodeFromString(UnfoldedUiConfig.serializer(), it).sanitized() }.getOrNull() }
+            ?.let { runCatching { Http.json.decodeFromString(UnfoldedUiConfig.serializer(), it) }.getOrNull() }
             ?: legacyUnfoldedUi
-        return AppSettings(
+        AppSettings(
             theme = resolvedTheme,
             themeMode = this[Keys.themeMode]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: d.themeMode,
-            darkStartMinutes = this[Keys.darkStartMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkStartMinutes,
-            darkEndMinutes = this[Keys.darkEndMinutes]?.let(ThemeSchedule::normalizeMinutes) ?: d.darkEndMinutes,
+            darkStartMinutes = this[Keys.darkStartMinutes] ?: d.darkStartMinutes,
+            darkEndMinutes = this[Keys.darkEndMinutes] ?: d.darkEndMinutes,
             pureBlack = this[Keys.pureBlack] ?: d.pureBlack,
             normalUi = resolvedNormalUi,
             unfoldedUi = resolvedUnfoldedUi,
@@ -421,7 +510,7 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             adblock = this[Keys.adblock] ?: d.adblock,
             sponsorBlock = this[Keys.sponsorBlock] ?: d.sponsorBlock,
             playerControls = this[Keys.playerControls]
-                ?.let { runCatching { Http.json.decodeFromString(PlayerControlsConfig.serializer(), it).sanitized() }.getOrNull() }
+                ?.let { runCatching { Http.json.decodeFromString(PlayerControlsConfig.serializer(), it) }.getOrNull() }
                 ?: d.playerControls,
             customPlayerPresets = this[Keys.customPlayerPresets]
                 ?.let { runCatching { Http.json.decodeFromString(ListSerializer(CustomPlayerPreset.serializer()), it) }.getOrNull() }
@@ -459,30 +548,11 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         )
     }
 
-    /** The stored settings, read from disk: for background work that can't wait for [settings] to load. */
-    suspend fun current(): AppSettings = store.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .first()
-        .toSettings()
-
-    suspend fun update(block: (AppSettings) -> AppSettings) {
-        try {
-            store.edit { prefs ->
-                val current = prefs.toSettings()
-                val next = block(current)
-                prefs.writeDiff(current, next)
-            }
-        } catch (e: IOException) {
-            // Losing one change beats crashing the app's scope
-            Log.w("Settings", "couldn't save settings", e)
-        }
-    }
-
     private fun <T> MutablePreferences.putIfChanged(key: Preferences.Key<T>, old: T, new: T) {
         if (old != new) this[key] = new
     }
 
-    private fun MutablePreferences.writeDiff(old: AppSettings, new: AppSettings) {
+    fun writeDiff(prefs: MutablePreferences, old: AppSettings, new: AppSettings): Unit = with(prefs) {
         if (Keys.legacyDynamicColor in this) {
             this[Keys.theme] = new.theme.name
             remove(Keys.legacyDynamicColor)
@@ -560,14 +630,48 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         if (old.recentEmotes != new.recentEmotes) this[Keys.recentEmotes] = new.recentEmotes.joinToString(" ")
         if (old.favoriteEmotes != new.favoriteEmotes) this[Keys.favoriteEmotes] = new.favoriteEmotes.joinToString(" ")
     }
+}
 
-    fun exportJson(value: AppSettings = settings.value): String = Http.json.encodeToString(AppSettings.serializer(), value)
+class SettingsRepository(private val store: DataStore<Preferences>, scope: CoroutineScope) {
+    constructor(context: Context, scope: CoroutineScope) : this(context.dataStore, scope)
+
+    val settings: StateFlow<AppSettings> = store.data
+        // A file that can't be read at all (rather than a damaged one) shows the defaults
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { StoredSettings.read(it).sanitized() }
+        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+
+    /** The stored settings, read from disk: for background work that can't wait for [settings] to load. */
+    suspend fun current(): AppSettings = store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .first()
+        .let { StoredSettings.read(it).sanitized() }
+
+    suspend fun update(block: (AppSettings) -> AppSettings): Boolean =
+        try {
+            store.edit { prefs ->
+                val current = StoredSettings.read(prefs)
+                StoredSettings.writeDiff(prefs, current, block(current.sanitized()).sanitized())
+            }
+            true
+        } catch (e: IOException) {
+            // Losing one change beats crashing the app's scope
+            Log.w("Settings", "couldn't save settings", e)
+            false
+        }
+
+    fun exportJson(value: AppSettings = settings.value): String = SettingsBackup.encode(value)
 
     suspend fun importJson(raw: String): Boolean {
-        val parsed = runCatching { Http.json.decodeFromString(AppSettings.serializer(), raw) }.getOrNull() ?: return false
-        update { parsed }
-        return true
+        val backup = try {
+            SettingsBackup.decode(raw)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        return importJson(backup)
     }
+
+    suspend fun importJson(backup: SettingsBackup): Boolean = update { backup.settings }
 
     fun launchUpdate(scope: CoroutineScope, block: (AppSettings) -> AppSettings) {
         scope.launch { update(block) }

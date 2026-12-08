@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -87,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +105,8 @@ import io.github.jordanwoodson.tinyscreen.BuildConfig
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChatChoices
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
+import io.github.jordanwoodson.tinyscreen.settings.CHAT_FONT_SCALE_RANGE
+import io.github.jordanwoodson.tinyscreen.settings.SettingsBackup
 import io.github.jordanwoodson.tinyscreen.settings.ChatBarPosition
 import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
 import io.github.jordanwoodson.tinyscreen.settings.ChatSide
@@ -124,7 +128,29 @@ import io.github.jordanwoodson.tinyscreen.settings.UnfoldedVideoHeight
 import io.github.jordanwoodson.tinyscreen.settings.VideoResizeMode
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalIsDarkTheme
 import io.github.jordanwoodson.tinyscreen.ui.theme.themeSwatchFor
+import java.io.IOException
+import java.io.InputStream
 import java.util.Calendar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.source
+
+private const val MAX_BACKUP_BYTES = 1024 * 1024
+
+private class BackupError(message: String) : IOException(message)
+
+internal fun InputStream.readSettingsBackup(): SettingsBackup = source().buffer().use { source ->
+    if (source.request(MAX_BACKUP_BYTES + 1L)) throw BackupError("Settings backup exceeds 1 MiB")
+    val raw = source.readUtf8()
+    try {
+        SettingsBackup.decode(raw)
+    } catch (_: IllegalArgumentException) {
+        throw BackupError("Not a Tinyscreen backup")
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -140,7 +166,7 @@ fun SettingsScreen(
     onClearPlatformLogins: () -> Unit,
     onBack: () -> Unit,
     onExportSettings: (() -> String)? = null,
-    onImportSettings: ((String) -> Unit)? = null,
+    onImportSettings: ((SettingsBackup) -> Unit)? = null,
     appLabel: String = "Tinyscreen ${BuildConfig.VERSION_NAME}",
     activeUiMode: UiMode? = null,
 ) {
@@ -157,19 +183,39 @@ fun SettingsScreen(
     var editingUiMode by rememberSaveable(inferredMode) { mutableStateOf(inferredMode) }
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
+    fun <T> backupDocument(error: String, work: () -> T, onSuccess: (T) -> Unit) {
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { work() }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Toast.makeText(context, (e as? BackupError)?.message ?: error, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            onSuccess(result)
+        }
+    }
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null && onExportSettings != null) {
-            runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(onExportSettings().toByteArray()) } }
+            backupDocument("Couldn’t write settings backup", {
+                val bytes = onExportSettings().toByteArray()
+                if (bytes.size > MAX_BACKUP_BYTES) throw BackupError("Settings backup exceeds 1 MiB")
+                val stream = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+                stream.use { it.write(bytes) }
+            }) { Toast.makeText(context, "Settings exported", Toast.LENGTH_SHORT).show() }
         }
     }
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null && onImportSettings != null) {
-            runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }
-                .getOrNull()?.let(onImportSettings)
+            backupDocument("Couldn’t read settings backup", {
+                val stream = context.contentResolver.openInputStream(uri) ?: throw IOException()
+                stream.readSettingsBackup()
+            }, onImportSettings)
         }
     }
     val notifications = android.Manifest.permission.POST_NOTIFICATIONS
@@ -474,7 +520,7 @@ fun SettingsScreen(
                         value = fontScale,
                         onValueChange = { fontScale = it },
                         onValueChangeFinished = { onChange { it.copy(chatFontScale = fontScale) } },
-                        valueRange = 0.75f..1.6f,
+                        valueRange = CHAT_FONT_SCALE_RANGE,
                         steps = 16,
                         modifier = Modifier.semantics { contentDescription = "Chat text size" },
                     )
