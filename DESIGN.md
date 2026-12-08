@@ -74,6 +74,7 @@ motion:
 - **Dense & ordered:** Video sits flush under the status bar on pure `#000000`; stream details and chat strips stay compact (38–44dp) so maximum height goes to video and chat lines.
 - **No decorative shadows:** Hierarchy uses tonal surface containers (`surfaceContainerLowest` → `Highest`) and crisp 1dp `outlineVariant` borders/dividers (including a 1dp divider separating stream chrome from the chat bar in portrait/landscape).
 - **Single selection colour language:** Selected navigation items, filter chips, theme swatches, and tonal buttons use `primaryContainer`/`onPrimaryContainer` (with a 1dp `primary` border on chips); `secondary` gold is reserved for spotlight/sub-only accents and swatches.
+- **Paid-event chips:** the tier colour is an accent only (1dp border and an 8dp dot), passed through `accentOn()` so it keeps ≥3:1 against the bar in every theme; the name is always `chatBright`. Never put text in a raw tier colour (`#2ADDC8` on Light is unreadable).
 - **Seamless list surfaces:** `ListItem` inside `Scaffold`, `AlertDialog`, and `ModalBottomSheet` uses `Color.Transparent` so lists never leave a mismatched surface rectangle against their parent container.
 - **Breakpoints:** `<600dp` smallest width = Phone (`Portrait` / `Landscape`); `≥600dp` = Unfolded (`Beside` default, `Stacked` optional or tabletop hinge); `≥720dp` width = Two-pane Settings. Readable forms/lists cap at `640dp` centered.
 - **Touch targets:** Compact visual badges/chips preserve ≥40–48dp touch targets (`minimumInteractiveComponentSize` / `heightIn(min = 40.dp)`).

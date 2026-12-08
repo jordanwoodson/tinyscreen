@@ -124,6 +124,7 @@ import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.ui.LocalChatDensity
 import io.github.jordanwoodson.tinyscreen.ui.LocalPanelsVisible
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
+import io.github.jordanwoodson.tinyscreen.ui.theme.accentOn
 import java.text.SimpleDateFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
@@ -658,6 +659,11 @@ fun NativeChat(
                 follow = true
                 historyIndex = -1
                 draftBeforeHistory = ""
+                // The Whispers screen comes up over chat: the keyboard mustn't stay up over it
+                if (opensWhispers(text)) {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                }
                 // Only cleared once it's gone: a failed send keeps what you typed
                 scope.launch { if (chat.submit(text) && input.text == text) input = TextFieldValue("") }
             },
@@ -1063,7 +1069,7 @@ private fun Autocomplete(input: TextFieldValue, chat: ChatRepository, onPick: (T
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (emote != null) {
-                    EmoteImage(emote, 0.7f, animate = false)
+                    EmoteImage(emote, 0.7f, animate = false, tapToReplay = false)
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(s, color = LocalChatPalette.current.bright, fontSize = 13.sp)
@@ -1094,10 +1100,12 @@ private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
         val spent = MaterialTheme.colorScheme.surfaceContainer
         val palette = LocalChatPalette.current
         events.forEach { ev ->
-            val color = eventColor(ev, palette)
+            // The tier colour marks the chip (border and dot); the name is in chat's own readable colour,
+            // since some tier colours vanish on a light background
+            val color = accentOn(eventColor(ev, palette), full)
             val total = (ev.expiresAt - ev.timestamp).coerceAtLeast(1)
             val left = ((ev.expiresAt - now).toFloat() / total).coerceIn(0f, 1f)
-            Box(
+            Row(
                 Modifier
                     .minimumInteractiveComponentSize()
                     .border(1.dp, color, RoundedCornerShape(12.dp))
@@ -1107,8 +1115,11 @@ private fun EventBar(events: List<PaidEvent>, onClick: (PaidEvent) -> Unit) {
                     )
                     .clickable(role = Role.Button) { onClick(ev) }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(ev.user?.nick ?: ev.title.substringBefore(' '), color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.size(8.dp).background(color, CircleShape))
+                Spacer(Modifier.width(6.dp))
+                Text(ev.user?.nick ?: ev.title.substringBefore(' '), color = palette.bright, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -1132,7 +1143,7 @@ private fun PinnedStrip(
     onUnpin: () -> Unit,
 ) {
     val graph = (LocalContext.current.applicationContext as TinyscreenApp).graph
-    val segments = remember(text) { graph.chat.formatter.format(text, null).segments }
+    val formatted = remember(text) { graph.chat.formatter.format(text, null) }
     var expandedState by rememberSaveable(uuid) { mutableStateOf(false) }
     val expanded = expandedState && !forceCompact
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1141,8 +1152,8 @@ private fun PinnedStrip(
         verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.PushPin, "Pinned message", tint = muted, modifier = Modifier.padding(top = if (expanded) 16.dp else 0.dp).size(16.dp))
-        val line = ChatLine.User(0, 0, io.github.jordanwoodson.tinyscreen.chat.ChatUser(nick = nick), text, segments,
-            false, false, false, null, emptySet(), "")
+        val line = ChatLine.User(0, 0, io.github.jordanwoodson.tinyscreen.chat.ChatUser(nick = nick), text, formatted.segments,
+            false, false, false, formatted.linkTag, emptySet(), "")
         Column(Modifier.weight(1f).padding(vertical = if (expanded) 8.dp else 0.dp)) {
             Box(Modifier.heightIn(max = 160.dp).then(if (expanded) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 ChatLineView(line, ctx.copy(showTime = false, focused = emptySet(), me = null), actions, inline, maxLines = if (expanded) Int.MAX_VALUE else 1)
@@ -1284,3 +1295,8 @@ private fun PollPanel(
         }
     }
 }
+
+private val OPEN_COMMAND = Regex("^/(open|o)\\s+\\S", RegexOption.IGNORE_CASE)
+
+/** `/open nick` (or `/o nick`): chat brings the Whispers screen up on that conversation. */
+internal fun opensWhispers(input: String): Boolean = OPEN_COMMAND.containsMatchIn(input.trim())

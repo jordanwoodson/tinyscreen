@@ -3,8 +3,11 @@ package io.github.jordanwoodson.tinyscreen.chat.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onLongClick
@@ -329,20 +333,7 @@ private fun UserLine(
         Modifier
             .fillMaxWidth()
             .pointerInput(Unit) { detectTapGestures(onLongPress = { currentActions.onMessageMenu(currentLine) }) }
-            .pointerInput(Unit) {
-                var drag = 0f
-                var triggered = false
-                detectHorizontalDragGestures(
-                    onDragStart = { drag = 0f; triggered = false },
-                    onHorizontalDrag = { _, amount ->
-                        if (amount > 0) drag += amount else drag = 0f
-                        if (!triggered && drag > 56.dp.toPx()) {
-                            triggered = true
-                            currentActions.onQuickReply(currentLine)
-                        }
-                    },
-                )
-            }
+            .quickReplySwipe { currentActions.onQuickReply(currentLine) }
             // The same menu for TalkBack and keyboards, which can't make the touch gesture above
             .semantics { onLongClick(label = "Message options") { currentActions.onMessageMenu(currentLine); true } }
             .background(bg)
@@ -385,7 +376,35 @@ private fun UserLine(
     }
 }
 
-private fun AnnotatedString.Builder.appendSegments(
+/**
+ * Swipe a message right to reply. Only a drag that starts rightward is taken: a leftward one is left
+ * for the chat tabs around it, so it still switches to the next tab.
+ */
+internal fun Modifier.quickReplySwipe(onReply: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var drag = 0f
+        val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+            if (overSlop > 0f) {
+                change.consume()
+                drag = overSlop
+            }
+        } ?: return@awaitEachGesture
+        val threshold = 56.dp.toPx()
+        var triggered = false
+        horizontalDrag(start.id) { change ->
+            val amount = change.positionChange().x
+            if (amount > 0) drag += amount else drag = 0f
+            change.consume()
+            if (!triggered && drag > threshold) {
+                triggered = true
+                onReply()
+            }
+        }
+    }
+}
+
+internal fun AnnotatedString.Builder.appendSegments(
     segments: List<Segment>,
     ctx: LineContext,
     actions: LineActions,
@@ -394,6 +413,26 @@ private fun AnnotatedString.Builder.appendSegments(
     onRevealTag: (() -> Unit)? = null,
     palette: ChatPalette = DarkChatPalette,
 ) {
+    // A tagged message's links, plain or #platform/id, stay hidden until the reader asks for them
+    fun appendHiddenLink(key: String) {
+        val label = when (tag) {
+            LinkTag.Nsfl -> "[NSFL link — tap to reveal]"
+            LinkTag.Nsfw -> "[NSFW link — tap to reveal]"
+            LinkTag.Spoilers -> "[Spoiler link — tap to reveal]"
+            null -> "[Hidden link — tap to reveal]"
+        }
+        val style = SpanStyle(
+            color = when (tag) {
+                LinkTag.Nsfl -> palette.nsfl
+                LinkTag.Nsfw -> palette.nsfw
+                LinkTag.Spoilers -> palette.spoilers
+                null -> palette.link
+            },
+            fontWeight = FontWeight.Medium,
+        )
+        withLink(LinkAnnotation.Clickable("reveal-link:$key", TextLinkStyles(style)) { onRevealTag?.invoke() }) { append(label) }
+    }
+    val hideLinks = blurLinks && onRevealTag != null
     for (s in segments) {
         when (s) {
             is Segment.Text -> append(s.text)
@@ -401,27 +440,16 @@ private fun AnnotatedString.Builder.appendSegments(
             is Segment.Mention -> withLink(
                 LinkAnnotation.Clickable("mention:${s.nick}", TextLinkStyles(SpanStyle(color = palette.bright, fontWeight = FontWeight.Medium))) { actions.onUser(s.nick) },
             ) { append(s.text) }
-            is Segment.HashLink -> withLink(
-                LinkAnnotation.Clickable("hash:${s.embed.hash}", TextLinkStyles(SpanStyle(color = palette.link))) { actions.onEmbed(s.embed) },
-            ) { append(s.text) }
+            is Segment.HashLink -> if (hideLinks) {
+                appendHiddenLink(s.embed.hash)
+            } else {
+                withLink(
+                    LinkAnnotation.Clickable("hash:${s.embed.hash}", TextLinkStyles(SpanStyle(color = palette.link))) { actions.onEmbed(s.embed) },
+                ) { append(s.text) }
+            }
             is Segment.Link -> {
-                if (blurLinks && onRevealTag != null) {
-                    val label = when (tag) {
-                        LinkTag.Nsfl -> "[NSFL link — tap to reveal]"
-                        LinkTag.Nsfw -> "[NSFW link — tap to reveal]"
-                        LinkTag.Spoilers -> "[Spoiler link — tap to reveal]"
-                        null -> "[Hidden link — tap to reveal]"
-                    }
-                    val style = SpanStyle(
-                        color = when (tag) {
-                            LinkTag.Nsfl -> palette.nsfl
-                            LinkTag.Nsfw -> palette.nsfw
-                            LinkTag.Spoilers -> palette.spoilers
-                            null -> palette.link
-                        },
-                        fontWeight = FontWeight.Medium,
-                    )
-                    withLink(LinkAnnotation.Clickable("reveal-link:${s.url}", TextLinkStyles(style)) { onRevealTag() }) { append(label) }
+                if (hideLinks) {
+                    appendHiddenLink(s.url)
                     continue
                 }
                 val decoration = when (tag) {

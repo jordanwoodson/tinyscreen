@@ -121,7 +121,7 @@ val LightChatPalette = ChatPalette(
     ),
 )
 
-private val HighContrastDarkChatPalette = DarkChatPalette.copy(
+internal val HighContrastDarkChatPalette = DarkChatPalette.copy(
     text = Color(0xFFF0F0F0),
     bright = Color(0xFFFFFFFF),
     username = Color(0xFFFFFFFF),
@@ -133,7 +133,7 @@ private val HighContrastDarkChatPalette = DarkChatPalette.copy(
     historical = Color(0xFFC2C6CE),
 )
 
-private val HighContrastLightChatPalette = LightChatPalette.copy(
+internal val HighContrastLightChatPalette = LightChatPalette.copy(
     text = Color(0xFF000000),
     bright = Color(0xFF000000),
     username = Color(0xFF000000),
@@ -570,6 +570,29 @@ fun ensureChatColorContrast(color: Color, darkTheme: Boolean): Color {
     val s = if (d == 0f) 0f else d / (1f - kotlin.math.abs(2f * l - 1f))
     val targetL = (l * 0.52f).coerceIn(0.24f, 0.36f)
     return Color.hsl(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), targetL, color.alpha)
+}
+
+/** WCAG contrast ratio between two opaque colours, from 1 (none) to 21. */
+fun contrastRatio(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+/**
+ * [color] as an accent (a border or a dot) that stands out from [background] by at least [minContrast]:
+ * moved toward black on a light background or white on a dark one, keeping its hue, only as far as needed.
+ */
+fun accentOn(color: Color, background: Color, minContrast: Float = 3f): Color {
+    if (contrastRatio(color, background) >= minContrast) return color
+    val toward = if (background.luminance() > 0.18f) Color.Black else Color.White
+    var t = 0f
+    var out = color
+    while (t < 1f && contrastRatio(out, background) < minContrast) {
+        t += 0.05f
+        out = androidx.compose.ui.graphics.lerp(color, toward, t.coerceAtMost(1f))
+    }
+    return out
 }
 
 /**
