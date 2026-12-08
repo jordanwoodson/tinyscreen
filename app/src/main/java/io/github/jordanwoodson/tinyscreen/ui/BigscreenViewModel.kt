@@ -274,6 +274,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         val transport = checkpoint ?: restored
         val resumeAtMs = transport?.positionMs ?: C.TIME_UNSET
         val playWhenReady = transport?.playWhenReady ?: true
+        // A pause while the stream resolves (notification, sleep timer, leaving the app) wins over this
+        val playMark = player.playIntentMark()
         if (embed == null) {
             player.stop()
             _playback.value = Playback.Idle
@@ -318,7 +320,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                     val titled = if (stream.title != null) stream else stream.copy(title = titleFor(embed))
                     val source = if (titled.isLive || resumeAtMs == C.TIME_UNSET) titled else titled.copy(startPositionMs = resumeAtMs)
                     // The same embed again (a reload, the app reopened) keeps a quality picked by hand
-                    player.play(source, playWhenReady, key = embed.copy(startSeconds = null).hash)
+                    player.play(source, player.playWhenReadyNow(playMark, playWhenReady), key = embed.copy(startSeconds = null).hash)
                     _playback.value = Playback.Native(embed, stream)
                 }
                 result.isFailure && tryNextLive(embed) -> Unit

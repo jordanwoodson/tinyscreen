@@ -105,6 +105,27 @@ internal fun nearestQuality(options: List<QualityOption>, picked: QualityOption)
     )
 }
 
+/**
+ * The latest play or pause request. A source installed after an async resolve takes this rather
+ * than what was wanted when the resolve began, so a pause made meanwhile (the notification, the
+ * sleep timer, leaving the app with background playback off) holds.
+ */
+internal class PlayIntent {
+    private var changes = 0L
+    private var latest = true
+
+    /** A mark to pass to [resolve] once the source is ready. */
+    fun mark(): Long = changes
+
+    fun record(play: Boolean) {
+        changes++
+        latest = play
+    }
+
+    /** [requested] unless a play or pause came after [mark], in which case the latest one. */
+    fun resolve(mark: Long, requested: Boolean): Boolean = if (changes != mark) latest else requested
+}
+
 /** What automatic recovery is doing about the current playback error. */
 enum class Recovery {
     None,
@@ -241,6 +262,16 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     /** Identifies what [current] plays (an embed), so opening the same one again keeps its quality pick. */
     private var currentKey: String? = null
 
+    private val playIntent = PlayIntent()
+
+    private val _stopAllPlayback = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Fires when all of the app's playback has to stop (the sleep timer ran out): the main player
+     * stops itself; web players, TTS clips and the second stream listen for it.
+     */
+    val stopAllPlayback: SharedFlow<Unit> = _stopAllPlayback.asSharedFlow()
+
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private val _audioBoostDb = MutableStateFlow(0)
     /** Adjustable loudness boost in dB (0 = off, up to +12 dB) for quiet streams and embeds. */
@@ -309,6 +340,10 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 val options = videoQualities(tracks)
                 _qualities.value = options
                 reapplyHandPick(tracks, options)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playIntent.record(playWhenReady)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -432,6 +467,18 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         currentKey = null
         activeRewriterRef = null
     }
+
+    /** Pauses the main player as a request of its own, which a source still resolving won't undo. */
+    fun pause() {
+        playIntent.record(false)
+        player.pause()
+    }
+
+    /** A mark for [playWhenReadyNow], taken when a source starts resolving. */
+    fun playIntentMark(): Long = playIntent.mark()
+
+    /** Whether a source resolved since [mark] should play: [requested], unless play or pause was pressed meanwhile. */
+    fun playWhenReadyNow(mark: Long, requested: Boolean): Boolean = playIntent.resolve(mark, requested)
 
     private fun buildSource(stream: ResolvedStream, rewriterRef: RewriterRef): MediaSource {
         val dataSourceFactory = dataSourceFactoryFor(stream.headers, rewriterRef)
@@ -744,10 +791,12 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             // and the media notification goes away. Play (resume()) picks up at the live edge.
             retryJob?.cancel()
             upgradeJob?.cancel()
-            player.pause()
+            pause()
             player.stop()
             _sleepTimerEndsAt.value = null
             _sleepTimerMinutes.value = 0
+            // Web players and TTS clips aren't this player: they stop on the signal
+            _stopAllPlayback.tryEmit(Unit)
         }
     }
 

@@ -247,7 +247,8 @@ class MainActivity : ComponentActivity(), HostActions {
         // Swiping the PiP window away stops the activity right after it leaves PiP: treat that as "close"
         val pipDismissed = System.currentTimeMillis() - leftPipAt < 1_500
         if (pipDismissed || (!settings.backgroundPlayback && !isInPictureInPictureMode && !isChangingConfigurations)) {
-            graph.player.player.pause()
+            graph.player.pause()
+            graph.ttsPlayer.stop()
         }
         // A web player has no media notification to stop it from, so it never plays in the background
         if (!isInPictureInPictureMode && !isChangingConfigurations) webEmbed.onBackground()

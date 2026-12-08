@@ -29,7 +29,8 @@ class AppGraph(val app: Application) {
     val settings = SettingsRepository(app, scope)
     private val playerLazy = lazy { PlayerHolder(app, scope, network.online).also(::observePlayer) }
     val player: PlayerHolder by playerLazy
-    val ttsPlayer by lazy { TtsAudioPlayer(app) }
+    private val ttsLazy = lazy { TtsAudioPlayer(app) }
+    val ttsPlayer: TtsAudioPlayer by ttsLazy
     private val liveLazy = lazy { LiveRepository(app, scope) }
     val live: LiveRepository by liveLazy
     val network by lazy { NetworkMonitor(app) }
@@ -69,6 +70,10 @@ class AppGraph(val app: Application) {
     }
 
     private fun observePlayer(p: PlayerHolder) {
+        // The sleep timer stops TTS clips with everything else
+        scope.launch {
+            p.stopAllPlayback.collect { if (ttsLazy.isInitialized()) ttsLazy.value.stop() }
+        }
         // Playback that stops in the background (paused, sleep timer) starts the countdown again
         scope.launch {
             p.isPlaying.collect { playing -> if (!playing && !inForeground && !pausedSockets) armIdleCheck() }

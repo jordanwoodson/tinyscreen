@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -34,6 +35,7 @@ import io.github.jordanwoodson.tinyscreen.player.PlaybackCheckpoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 const val DGG_ORIGIN = "https://www.destiny.gg"
 
@@ -198,6 +200,16 @@ class WebEmbedHolder(app: Application) : AndroidViewModel(app) {
     private val _playing = MutableStateFlow(false)
     /** Whether the embed is playing video or audio, as far as the player frames report it. */
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
+
+    init {
+        // The sleep timer ran out: pause, and an embed still loading doesn't start once it's ready
+        viewModelScope.launch {
+            graph.player.stopAllPlayback.collect {
+                pendingRestore = pendingRestore?.copy(playWhenReady = false)
+                pause()
+            }
+        }
+    }
 
     /**
      * Connects the player to [activity]. Links clicked inside a player go to [openUrl]; HTML5

@@ -3,10 +3,13 @@ package io.github.jordanwoodson.tinyscreen
 import android.app.Application
 import androidx.media3.common.Format
 import androidx.media3.common.TrackGroup
+import io.github.jordanwoodson.tinyscreen.player.PlayIntent
 import io.github.jordanwoodson.tinyscreen.player.QualityOption
 import io.github.jordanwoodson.tinyscreen.player.nearestQuality
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -60,4 +63,29 @@ class PlaybackIntentAndQualityTest {
         assertNull(nearestQuality(audioLike, option(720)))
     }
 
+    @Test
+    fun aPauseWhileResolvingWinsOverWhatWasWantedWhenItStarted() {
+        val intent = PlayIntent()
+        val mark = intent.mark()
+        intent.record(false) // notification pause, sleep timer or leaving the app
+        assertFalse(intent.resolve(mark, requested = true))
+    }
+
+    @Test
+    fun withoutPlayOrPauseMeanwhileTheRequestStands() {
+        val intent = PlayIntent()
+        intent.record(false) // the previous stream was paused before this one was opened
+        val mark = intent.mark()
+        assertTrue(intent.resolve(mark, requested = true))
+        assertFalse(intent.resolve(mark, requested = false))
+    }
+
+    @Test
+    fun playPressedWhileResolvingAPausedReloadPlays() {
+        val intent = PlayIntent()
+        val mark = intent.mark()
+        intent.record(false)
+        intent.record(true)
+        assertTrue(intent.resolve(mark, requested = false))
+    }
 }
