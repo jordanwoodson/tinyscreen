@@ -2,6 +2,8 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_tinyscreen"
+    android:previewLayout="@layout/widget_tinyscreen_preview"
+    android:previewImage="@drawable/widget_tinyscreen_preview"
     android:minWidth="180dp"
     android:minHeight="60dp"
     android:resizeMode="horizontal|vertical"

@@ -214,6 +214,10 @@ class MainActivity : ComponentActivity(), HostActions {
         intent ?: return
         // Relaunched from Recents with the intent it was first opened with
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == ChatNotifier.ACTION_OPEN_LIVE) {
+            incomingLinks.tryEmit("https://www.destiny.gg/bigscreen")
+            return
+        }
         intent.getStringExtra(ChatNotifier.EXTRA_WHISPER_FROM)?.let { nick ->
             graph.chat.openWhisper(nick)
             openWhispers.tryEmit(Unit)

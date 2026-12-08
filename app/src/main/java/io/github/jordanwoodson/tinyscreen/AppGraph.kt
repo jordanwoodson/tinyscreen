@@ -31,7 +31,12 @@ class AppGraph(val app: Application) {
     val player: PlayerHolder by playerLazy
     private val ttsLazy = lazy { TtsAudioPlayer(app) }
     val ttsPlayer: TtsAudioPlayer by ttsLazy
-    private val liveLazy = lazy { LiveRepository(app, scope) }
+    private val liveLazy = lazy {
+        LiveRepository(app, scope) { info ->
+            chatNotifications.onSocketStreamInfo(info)
+            io.github.jordanwoodson.tinyscreen.widget.TinyscreenWidget.onStreamInfo(app, info)
+        }
+    }
     val live: LiveRepository by liveLazy
     val network by lazy { NetworkMonitor(app) }
     val chatAssets by lazy { ChatAssets(app) }

@@ -6,7 +6,8 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="4dp">
 
     <TextView
         android:id="@+id/widget_status"
@@ -14,7 +15,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="@string/widget_offline"
+        android:text="@string/widget_unknown"
         android:textColor="@color/widget_status"
         android:textSize="11sp"
         android:textStyle="bold" />
@@ -25,7 +26,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:ellipsize="end"
-        android:maxLines="2"
+        android:maxLines="1"
         android:text="@string/widget_default_title"
         android:textColor="@color/widget_title"
         android:textSize="14sp"
@@ -38,7 +39,7 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="@string/widget_default_detail"
+        android:visibility="gone"
         android:textColor="@color/widget_detail"
         android:textSize="11sp" />
 

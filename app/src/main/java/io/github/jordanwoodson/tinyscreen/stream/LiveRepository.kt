@@ -20,12 +20,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
@@ -37,6 +39,7 @@ class LiveRepository(
     context: Context,
     private val scope: CoroutineScope,
     private val sockets: WebSocket.Factory = Http.client,
+    private val onStreamInfo: (StreamInfo) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val prefs by lazy { appContext.getSharedPreferences("live_cache", Context.MODE_PRIVATE) }
@@ -198,9 +201,7 @@ class LiveRepository(
             is ParsedLive.Data -> {
                 commit(parsed.value)
                 prefs.edit().putString(parsed.type, parsed.rawData).apply()
-                if (parsed.type == T_STREAM_INFO) {
-                    io.github.jordanwoodson.tinyscreen.widget.TinyscreenWidget.updateAll(appContext)
-                }
+                if (parsed.value is StreamInfo) onStreamInfo(parsed.value)
             }
         }
     }
@@ -266,4 +267,19 @@ class LiveRepository(
         const val T_VODS = "dggApi:youtubeVods"
         const val T_VIDEOS = "dggApi:videos"
     }
+}
+
+private val statusClient by lazy { Http.publicClient.newBuilder().callTimeout(5, TimeUnit.SECONDS).build() }
+
+internal suspend fun fetchStreamInfo(): StreamInfo? {
+    val body = Http.getString("https://www.destiny.gg/api/info/stream", okClient = statusClient)
+    return decodeStreamResponse(body)
+}
+
+internal fun decodeStreamResponse(body: String): StreamInfo? {
+    val envelope = Http.json.parseToJsonElement(body) as? JsonObject ?: return null
+    if ((envelope["success"] as? JsonPrimitive)?.booleanOrNull == false) return null
+    val data = envelope["data"] as? JsonObject ?: return null
+    if (data["streams"] !is JsonObject) return null
+    return Http.json.decodeFromJsonElement(StreamInfo.serializer(), data)
 }

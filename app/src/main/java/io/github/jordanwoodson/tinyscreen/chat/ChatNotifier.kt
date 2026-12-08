@@ -130,7 +130,11 @@ class ChatNotifier(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setAutoCancel(true)
-            .setContentIntent(open(LIVE_ID, null))
+            .setContentIntent(PendingIntent.getActivity(
+                context, LIVE_ID,
+                Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_LIVE).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            ))
             .build()
         try {
             NotificationManagerCompat.from(context).notify(LIVE_ID, notification)
@@ -269,6 +273,7 @@ class ChatNotifier(private val context: Context) {
         private const val MAX_LINES = 8
         private const val DEDUPE_MS = 30 * 60_000L
 
+        const val ACTION_OPEN_LIVE = "io.github.jordanwoodson.tinyscreen.OPEN_DESTINY_LIVE"
         const val KEY_DIRECT_REPLY = "direct_reply_text"
         const val ACTION_REPLY = "io.github.jordanwoodson.tinyscreen.ACTION_WHISPER_REPLY"
         const val ACTION_DISMISS = "io.github.jordanwoodson.tinyscreen.ACTION_NOTIFICATION_DISMISS"

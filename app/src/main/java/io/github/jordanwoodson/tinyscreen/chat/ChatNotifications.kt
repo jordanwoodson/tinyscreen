@@ -7,18 +7,20 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
-import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.net.WebViewCookieJar
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.StreamInfo
+import io.github.jordanwoodson.tinyscreen.stream.Times
+import io.github.jordanwoodson.tinyscreen.stream.fetchStreamInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,6 +40,7 @@ class ChatNotifications(
 ) {
     private val notifier by lazy { ChatNotifier(app) }
     private val prefs = app.getSharedPreferences(ChatRepository.PREFS, Context.MODE_PRIVATE)
+    private val broadcasts = BroadcastHistory(prefs)
     private val jobs get() = app.getSystemService(JobScheduler::class.java)
     /** Only used to find links in polled mentions; doesn't touch the socket's user list. */
     private val formatter = MessageFormatter(
@@ -160,29 +163,35 @@ class ChatNotifications(
         return me != null || s.notifyStreamLive
     }
 
+    private var streamRevision = 0L
+
+    /** Only fresh socket frames arrive here. Restoring a cached stream is not a new observation. */
+    fun onSocketStreamInfo(info: StreamInfo) {
+        streamRevision++
+        // Record broadcasts seen in the app, and alert promptly if the socket is still up while away.
+        observeStream(info, away && settings.settings.value.notifyStreamLive)
+    }
+
     private suspend fun pollStreamLive() {
-        val body = Http.getString("https://www.destiny.gg/api/info/stream", okClient = Http.publicClient)
-        val info = runCatching { Http.json.decodeFromString(StreamInfo.serializer(), body) }.getOrNull() ?: return
+        val revision = streamRevision
+        val info = fetchStreamInfo() ?: return
+        // A socket frame received during the HTTP request is newer.
+        if (revision == streamRevision) observeStream(info, away)
+    }
+
+    private fun observeStream(info: StreamInfo, alert: Boolean) {
+        if (!broadcasts.observe(info) || !alert) return
         val live = info.live
-        val wasLive = prefs.getBoolean(KEY_WAS_LIVE, false)
-        if (live.isEmpty()) {
-            if (wasLive) prefs.edit { putBoolean(KEY_WAS_LIVE, false) }
-            return
-        }
-        if (!wasLive) {
-            prefs.edit { putBoolean(KEY_WAS_LIVE, true) }
-            val primary = live.first()
-            val platform = Embed.platformName(primary.platform ?: "destiny.gg")
-            val totalViewers = live.mapNotNull { it.viewers }.takeIf { it.isNotEmpty() }?.sum()
-            if (away) notifier.showStreamLive(platform, primary.statusText, totalViewers)
-        }
+        val primary = live.first()
+        val platform = Embed.platformName(primary.platform ?: "destiny.gg")
+        notifier.showStreamLive(platform, primary.statusText, live.mapNotNull { it.viewers }.takeIf { it.isNotEmpty() }?.sum())
     }
 
     private suspend fun pollWhispers(s: AppSettings, me: String) {
         val account = accountGeneration
         val unread = ChatApi.unreadCount() ?: return
         if (unread == 0) return
-        // 15s clock-skew grace; ChatNotifier deduplicates any overlap within 30 minutes
+        // Allow clock skew. The notifier remembers the overlapping whisper across restarts.
         val since = (prefs.getLong(KEY_WHISPERS_SINCE, 0) - CLOCK_SKEW_MS).coerceAtLeast(0)
         val ignored = s.ignoredUsers.mapTo(HashSet()) { it.lowercase() }
         val fresh = ChatApi.conversations()
@@ -218,7 +227,37 @@ class ChatNotifications(
         private const val KEY_AWAY_SINCE = "bg_away_since"
         private const val KEY_WHISPERS_SINCE = "bg_whispers_since"
         private const val KEY_MENTIONS_SINCE = "bg_mentions_since"
-        private const val KEY_WAS_LIVE = "bg_was_live"
+    }
+}
+
+/** Simulcast platforms can come and go. A shared broadcast key identifies a continuing stream. */
+internal class BroadcastHistory(private val prefs: SharedPreferences) {
+    fun observe(info: StreamInfo): Boolean {
+        val live = info.live
+        val keys = mutableSetOf<String>()
+        for (stream in live) {
+            val start = stream.startedAt?.takeIf { it.isNotBlank() }
+            if (start != null) {
+                keys.add("start:${Times.parse(start) ?: start}")
+            } else if (stream.platform in VIDEO_ID_PLATFORMS && !stream.id.isNullOrBlank()) {
+                keys.add("${stream.platform}:${stream.id}")
+            }
+        }
+        val previous = prefs.getStringSet(KEY, emptySet()).orEmpty()
+        val legacyLive = prefs.getBoolean(LEGACY, false)
+        // A live response without broadcast identifiers can establish continuity, but not a restart.
+        val current = if (keys.isEmpty() && live.isNotEmpty()) previous.ifEmpty { setOf(UNKNOWN) } else keys
+        if (current != previous || prefs.contains(LEGACY)) {
+            prefs.edit { putStringSet(KEY, current); remove(LEGACY) }
+        }
+        return live.isNotEmpty() && !legacyLive && UNKNOWN !in previous && current.none { it in previous }
+    }
+
+    companion object {
+        private const val KEY = "bg_broadcast"
+        private const val LEGACY = "bg_was_live"
+        private const val UNKNOWN = "live"
+        private val VIDEO_ID_PLATFORMS = setOf("youtube", "rumble", "facebook", "vimeo")
     }
 }
 
