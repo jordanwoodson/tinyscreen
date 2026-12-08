@@ -27,7 +27,11 @@ import kotlinx.coroutines.launch
 class AppGraph(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val settings = SettingsRepository(app, scope)
-    private val playerLazy = lazy { PlayerHolder(app, scope, network.online).also(::observePlayer) }
+    private val playerLazy = lazy {
+        PlayerHolder(app, scope, network.online, network.switches) {
+            scope.launch(Dispatchers.IO) { network.reportNotWorking() }
+        }.also(::observePlayer)
+    }
     val player: PlayerHolder by playerLazy
     private val ttsLazy = lazy { TtsAudioPlayer(app) }
     val ttsPlayer: TtsAudioPlayer by ttsLazy
@@ -38,7 +42,8 @@ class AppGraph(val app: Application) {
         }
     }
     val live: LiveRepository by liveLazy
-    val network by lazy { NetworkMonitor(app) }
+    /** Not lazy: it tags every connection with its network from the start, so a switch can close the ones left behind. */
+    val network = NetworkMonitor(app)
     val chatAssets by lazy { ChatAssets(app) }
     private val chatLazy: Lazy<ChatRepository> = lazy {
         ChatRepository(app, scope, settings, chatAssets) { chatNotifications.clearAccount() }.also(::observeChat)
@@ -139,6 +144,8 @@ class AppGraph(val app: Application) {
                 wasOnline = online
             }
         }
+        // On another network the old socket is closed: connect again now, not after a backoff
+        scope.launch { network.switches.collect { c.onNetworkRestored() } }
     }
 
     /**

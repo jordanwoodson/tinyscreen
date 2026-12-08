@@ -14,6 +14,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -37,6 +38,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.net.isHostOrSubdomain
 import io.github.jordanwoodson.tinyscreen.settings.Quality
@@ -46,13 +48,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -144,9 +152,19 @@ enum class Recovery {
     GaveUp,
 }
 
-/** [online] is the phone's network state ([io.github.jordanwoodson.tinyscreen.net.NetworkMonitor.online]). */
+/**
+ * [online] is the phone's network state and [networkSwitches] its moves between networks
+ * ([io.github.jordanwoodson.tinyscreen.net.NetworkMonitor.online] and `switches`).
+ */
 @OptIn(UnstableApi::class)
-class PlayerHolder(context: Context, private val scope: CoroutineScope, private val online: StateFlow<Boolean>) {
+class PlayerHolder(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val online: StateFlow<Boolean>,
+    private val networkSwitches: Flow<Unit> = emptyFlow(),
+    /** A load timed out: have Android check the network again ([isTimeout]). */
+    private val reportNetworkTrouble: () -> Unit = {},
+) {
     private val appContext = context.applicationContext
 
     private class RewriterRef(@Volatile var value: PlaylistRewriter?)
@@ -170,7 +188,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     }
 
-    private val httpFactory = OkHttpDataSource.Factory(Http.client)
+    private val httpFactory = OkHttpDataSource.Factory(Http.mediaClient)
         .setUserAgent(Http.MOBILE_UA)
         .setTransferListener(transferListener)
 
@@ -199,6 +217,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
 
     val player: ExoPlayer = ExoPlayer.Builder(appContext, DefaultRenderersFactory(appContext).setEnableDecoderFallback(true))
         .setTrackSelector(trackSelector)
+        .setLivePlaybackSpeedControl(LiveEdgeSpeedControl())
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(12_000, 50_000, 1_000, 2_000)
@@ -333,6 +352,12 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     private var retries = 0
     private var behindLiveRetried = false
 
+    /** A refresh got an answer during the current run of errors, so the platform's servers are reachable. */
+    private var refreshAnswered = false
+
+    private val stallJumps = LiveStallJumps()
+    private val liveWindow = Timeline.Window()
+
     init {
         if (io.github.jordanwoodson.tinyscreen.BuildConfig.DEBUG) {
             player.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger("TinyPlayer"))
@@ -351,6 +376,18 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playIntent.record(playWhenReady)
+                // Paused behind live is where the viewer chose to be
+                if (!playWhenReady) stallJumps.cancel()
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE && stallJumps.onRefresh(liveEdgeGainMs())) {
+                    jumpToLive("its playlist refreshed during a stall")
+                }
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) stallJumps.onSeek(followingLive())
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -361,10 +398,14 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 if (playbackState == Player.STATE_READY) {
                     retries = 0
                     behindLiveRetried = false
+                    refreshAnswered = false
                     _recovery.value = Recovery.None
                 }
                 stallJob?.cancel()
                 if (playbackState == Player.STATE_BUFFERING) stallJob = scope.launch { watchForGapStall() }
+                if (stallJumps.onState(playbackState, followingLive(), liveEdgeGainMs())) {
+                    jumpToLive("it played again after a stall")
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -375,16 +416,40 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 if (_audioBoostDb.value > 0) applyAudioBoost()
             }
         })
-        // A playback that ran out of attempts while the network was flaky gets a fresh start when it's back
+        // A playback that ran out of attempts while the network was flaky gets a fresh start when
+        // it's back, or on another network
         scope.launch {
-            online.collect { isOnline ->
+            merge(online.filter { it }.map { }, networkSwitches).collect {
                 val error = player.playerError
-                if (isOnline && error != null && _recovery.value == Recovery.GaveUp) {
+                if (error != null && _recovery.value == Recovery.GaveUp) {
                     retries = 0
                     recover(error)
                 }
             }
         }
+    }
+
+    /** Playing a live stream at or near its live edge, as the player controls count it ([liveEdgeThresholdMs]). */
+    private fun followingLive(): Boolean {
+        if (!player.playWhenReady || !player.isCurrentMediaItemLive) return false
+        val offset = player.currentLiveOffset
+        if (offset == C.TIME_UNSET) return true
+        val timeline = player.currentTimeline
+        val target = if (timeline.isEmpty) C.TIME_UNSET else timeline.getWindow(player.currentMediaItemIndex, liveWindow).liveConfiguration?.targetOffsetMs ?: C.TIME_UNSET
+        return offset < liveEdgeThresholdMs(target)
+    }
+
+    /** How far ahead of the playhead a jump to the live edge would land; 0 when not live. */
+    private fun liveEdgeGainMs(): Long {
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty || !player.isCurrentMediaItemLive) return 0
+        return timeline.getWindow(player.currentMediaItemIndex, liveWindow).defaultPositionMs - player.currentPosition
+    }
+
+    /** Back to the live edge, skipping what played during a stall ([LiveStallJumps]). */
+    private fun jumpToLive(why: String) {
+        Log.i(TAG, "Back to the live edge, ${liveEdgeGainMs()} ms ahead: $why")
+        player.seekToDefaultPosition()
     }
 
     /**
@@ -424,6 +489,8 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         upgradeJob?.cancel()
         retries = 0
         behindLiveRetried = false
+        refreshAnswered = false
+        stallJumps.reset()
         _recovery.value = Recovery.None
         val rewriterRef = RewriterRef(rewriterFor(stream))
         activeRewriterRef = rewriterRef
@@ -466,6 +533,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     fun stop() {
         retryJob?.cancel()
         upgradeJob?.cancel()
+        stallJumps.reset()
         _recovery.value = Recovery.None
         AdBreakMonitor.claim(null)
         player.stop()
@@ -513,8 +581,11 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 }
             }
             .build()
+        // A live stream rides out a short network gap on what it has buffered
+        val loadErrors = if (stream.isLive) LiveLoadErrorPolicy(reportNetworkTrouble) else DefaultLoadErrorHandlingPolicy()
         return when (stream.kind) {
             StreamKind.Hls -> HlsMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrors)
                 .setAllowChunklessPreparation(true)
                 .setPlaylistTrackerFactory { factory, policy, parserFactory, cmcd, executor ->
                     DefaultHlsPlaylistTracker(
@@ -527,7 +598,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 }
                 .createMediaSource(item)
 
-            StreamKind.Dash -> DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+            StreamKind.Dash -> DashMediaSource.Factory(dataSourceFactory).setLoadErrorHandlingPolicy(loadErrors).createMediaSource(item)
             StreamKind.Progressive -> {
                 val video = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
                 val audio = stream.audioUrl?.let {
@@ -550,6 +621,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             return
         }
         val network = isNetworkError(error)
+        if (isTimeout(error) && online.value) reportNetworkTrouble()
         if (network && !online.value) {
             _recovery.value = Recovery.WaitingForNetwork
             retryJob = scope.launch {
@@ -568,17 +640,26 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             return
         }
         retries++
-        if (stream.isLive && online.value && retries >= 3) _liveSourceFailures.tryEmit(stream)
+        // Another platform only for the platform's own trouble: Android can call a network online
+        // through a dead zone, where nothing connects. Its servers answering a refresh while the
+        // stream still can't connect counts as the platform's.
+        if (stream.isLive && online.value && retries >= 3 && (!isConnectionFailure(error) || refreshAnswered)) {
+            _liveSourceFailures.tryEmit(stream)
+        }
         _recovery.value = Recovery.Retrying
-        val wait = if (stream.isLive) (1_000L shl (retries - 1).coerceAtMost(5)).coerceAtMost(30_000) else 1_000L * retries
+        val wait = if (stream.isLive) liveRetryDelayMs(retries) else 1_000L * retries
         retryJob = scope.launch {
-            // Go straight away if the network drops and comes back in the meantime
-            withTimeoutOrNull(wait) {
-                online.first { !it }
-                online.first { it }
-            }
+            // Go straight away if the network drops and comes back, or moves to another, in the meantime
+            withTimeoutOrNull(wait) { merge(networkSwitches, networkBack()).first() }
             retry(stream, error)
         }
+    }
+
+    /** Emits once the network has gone and come back. */
+    private fun networkBack(): Flow<Unit> = flow {
+        online.first { !it }
+        online.first { it }
+        emit(Unit)
     }
 
     private suspend fun retry(stream: ResolvedStream, error: PlaybackException) {
@@ -607,6 +688,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
                 // Paused (or stopped by the sleep timer) stays that way
                 play(if (fresh.isLive) titled else titled.copy(startPositionMs = position), player.playWhenReady, keepQuality = true)
                 retries = keep
+                refreshAnswered = true
                 _recovery.value = Recovery.Retrying
                 return
             }

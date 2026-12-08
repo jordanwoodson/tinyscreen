@@ -28,8 +28,12 @@ object Http {
         explicitNulls = false
     }
 
+    /** Every connection's socket, so a switch to another network can close the ones left behind ([NetworkMonitor]). */
+    val sockets = RouteSockets()
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .socketFactory(sockets)
             .cookieJar(WebViewCookieJar)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -43,6 +47,19 @@ object Http {
                     chain.proceed(req)
                 }
             }
+            .build()
+    }
+
+    /**
+     * For audio and video. A live stream has only seconds buffered, so a connection that stops
+     * answering is given up on well before that runs out and the player tries again on a new one.
+     * Shares [client]'s connections and sockets.
+     */
+    val mediaClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS)
             .build()
     }
 
