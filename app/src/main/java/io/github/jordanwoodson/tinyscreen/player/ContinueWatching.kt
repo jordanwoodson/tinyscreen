@@ -11,7 +11,7 @@ import kotlinx.serialization.json.Json
 data class PlaybackCheckpoint(val positionMs: Long?, val playWhenReady: Boolean)
 
 @Serializable
-data class RecentVod(val platform: String, val id: String, val title: String, val positionMs: Long) {
+data class RecentVod(val platform: String, val id: String, val title: String, val positionMs: Long, val updatedAtMs: Long = 0) {
     val embed get() = Embed(platform, id, (positionMs / 1000).toInt())
 }
 
@@ -28,7 +28,8 @@ class ContinueWatching(context: Context) {
         val existing = items.value.firstOrNull { embed.matches(it.platform, it.id) }
         val others = items.value.filterNot { embed.matches(it.platform, it.id) }
         val resolvedTitle = if (title == embed.displayId) existing?.title ?: title else title
-        val next = if (ended) others else listOf(RecentVod(embed.platform, embed.id, resolvedTitle, positionMs)) + others
+        if (!ended && existing === items.value.firstOrNull() && existing?.positionMs == positionMs && existing.title == resolvedTitle) return
+        val next = if (ended) others else listOf(RecentVod(embed.platform, embed.id, resolvedTitle, positionMs, System.currentTimeMillis())) + others
         save(next.take(12))
     }
 

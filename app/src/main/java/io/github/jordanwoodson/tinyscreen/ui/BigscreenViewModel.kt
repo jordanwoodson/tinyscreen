@@ -77,6 +77,14 @@ internal fun Playback.pendingCheckpoint(embed: Embed?): PlaybackCheckpoint? = wh
     else -> null
 }
 
+internal fun Bundle.restoreVodCheckpoint(recent: List<RecentVod>): Pair<String, PlaybackCheckpoint>? {
+    val hash = getString("embed") ?: return null
+    val embed = Embed.fromHash(hash)
+    val history = recent.firstOrNull { embed?.matches(it.platform, it.id) == true }
+    val position = if (history != null && history.updatedAtMs > getLong("savedAtMs")) history.positionMs else getLong("position")
+    return hash to PlaybackCheckpoint(position, getBoolean("playing", true))
+}
+
 internal fun sponsorVideoIds(playback: Flow<Playback>, enabled: Flow<Boolean>): Flow<String?> =
     combine(playback, enabled) { playing, on ->
         (playing as? Playback.Native)?.takeIf { on && !it.stream.isLive && it.embed.platform == "youtube" }?.embed?.id
@@ -157,9 +165,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     private val _forceWeb = MutableStateFlow(saved.get<ArrayList<String>>(KEY_FORCE_WEB)?.toSet() ?: emptySet())
 
     /** Where the VOD was when Android closed the app, for when that embed loads again. */
-    private var resumeAfterRestore: Pair<String, PlaybackCheckpoint>? = saved.get<Bundle>(KEY_RESUME)?.let { b ->
-        b.getString("embed")?.let { it to PlaybackCheckpoint(b.getLong("position"), b.getBoolean("playing", true)) }
-    }
+    private var resumeAfterRestore: Pair<String, PlaybackCheckpoint>? = saved.get<Bundle>(KEY_RESUME)?.restoreVodCheckpoint(recentVods.value)
 
     val streamInfo = live.streamInfo
     val embeds = live.embeds
@@ -238,6 +244,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                 putString("embed", embed.hash)
                 putLong("position", checkpoint.positionMs)
                 putBoolean("playing", checkpoint.playWhenReady)
+                putLong("savedAtMs", System.currentTimeMillis())
             }
         }
         live.start()
