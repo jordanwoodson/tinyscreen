@@ -39,7 +39,7 @@ sealed interface ChatTab {
         /** The stream or channel page, for "Open in app". */
         val watchUrl: String,
     ) : ChatTab {
-        override val key: String get() = chatUrl
+        override val key = ChatUrls.tabKey(platform, chatUrl)
         val label: String get() = Embed.platformName(platform) + (channel?.let { " · $it" } ?: "")
     }
 }
@@ -188,6 +188,20 @@ object ChatUrls {
 
     fun youtube(videoId: String, dark: Boolean = true) =
         "https://www.youtube.com/live_chat?is_popout=1&dark_theme=${if (dark) 1 else 0}&v=${enc(videoId)}"
+
+    internal fun tabKey(platform: String, chatUrl: String): String {
+        val uri = runCatching { URI(chatUrl) }.getOrNull()
+        val path = uri?.path.orEmpty()
+        val id = when (platform) {
+            "youtube" -> uri?.let { query(it, "v") }
+            "kick", "twitch" -> path.substringAfter("/popout/", "").substringBefore('/').lowercase()
+            "rumble" -> path.substringAfter("/chat/popup/", "")
+            "facebook" -> path.trim('/').takeIf { uri?.query == null && it.contains("/videos/") }
+            else -> null
+        }
+        // Some server-supplied chat links have no recognizable channel/video ID.
+        return "$platform:${id?.takeIf { it.isNotBlank() } ?: chatUrl}"
+    }
 
     fun youtubeWatch(videoId: String) = "https://www.youtube.com/watch?v=${enc(videoId)}"
 

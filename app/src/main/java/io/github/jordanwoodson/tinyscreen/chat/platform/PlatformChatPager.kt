@@ -312,12 +312,14 @@ private fun PlatformChatPage(tab: ChatTab.Platform, model: PlatformChatViewModel
             YouTubeAppHint(tab, onOpenUrl, onDismiss = { model.youTubeHintDismissed = true })
         }
         if (!created) return@Column
+        val dark = LocalIsDarkTheme.current
         AndroidView(
             factory = { ctx ->
                 FrameLayout(ctx).apply {
                     addView(model.webViews.obtain(tab, ctx), ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 }
             },
+            update = { model.webViews.updateTab(tab, dark) },
             onRelease = { container ->
                 // After rotating, the new layout may already have taken the WebView
                 if (container.isNotEmpty()) {

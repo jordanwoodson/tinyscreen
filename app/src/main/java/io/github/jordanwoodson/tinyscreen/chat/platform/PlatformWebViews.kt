@@ -150,7 +150,7 @@ class PlatformChatViewModel(app: Application) : AndroidViewModel(app) {
  * at the application otherwise, so a kept WebView never holds on to a destroyed activity.
  */
 class PlatformWebViews(private val app: Context) {
-    private class Kept(val tab: ChatTab.Platform, val view: WebView, val context: MutableContextWrapper)
+    private class Kept(var tab: ChatTab.Platform, val view: WebView, val context: MutableContextWrapper, var dark: Boolean? = null)
     private class SignInView(val request: SignInRequest, val view: WebView, val context: MutableContextWrapper)
 
     private val kept = mutableMapOf<String, Kept>()
@@ -177,6 +177,24 @@ class PlatformWebViews(private val app: Context) {
         k.context.baseContext = activity
         detach(k.view)
         return k.view
+    }
+
+    fun updateTab(tab: ChatTab.Platform, dark: Boolean) {
+        val chat = kept[tab.key] ?: return
+        chat.tab = tab
+        if (chat.dark == dark) return
+        chat.dark = dark
+        applyTheme(chat)
+    }
+
+    private fun applyTheme(chat: Kept) {
+        val dark = chat.dark ?: return
+        val script = when (chat.tab.platform) {
+            "youtube" -> youtubeChatTheme(dark)
+            "twitch" -> twitchChatTheme(dark)
+            else -> return
+        }
+        chat.view.evaluateJavascript(script, null)
     }
 
     /** The tab left the screen; keep its WebView but let go of the activity. */
@@ -270,6 +288,7 @@ class PlatformWebViews(private val app: Context) {
             context,
             adblock = { adblock },
             userAgent = Http.MOBILE_UA,
+            onPageFinished = { view, _ -> kept[tab.key]?.takeIf { it.view === view }?.let(::applyTheme) },
             onNavigate = { uri -> route(tab, uri.toString(), newWindow = false) },
             onRenderProcessGone = { gone, parent -> recoverRenderer(tab, gone, parent) },
             chrome = object : WebChromeClient() {
@@ -298,7 +317,8 @@ class PlatformWebViews(private val app: Context) {
     /** A fresh WebView for the tab, in the container the dead one sat in. */
     private fun recoverRenderer(tab: ChatTab.Platform, gone: WebView, parent: ViewGroup?) {
         val old = kept[tab.key]?.takeIf { it.view === gone } ?: return
-        val fresh = create(tab)
+        val fresh = create(old.tab)
+        fresh.dark = old.dark
         fresh.context.baseContext = old.context.baseContext
         old.context.baseContext = app
         kept[tab.key] = fresh
@@ -324,6 +344,63 @@ class PlatformWebViews(private val app: Context) {
         context.baseContext = app
     }
 }
+
+/** YouTube serves a different base stylesheet for each popout theme. Keep its live DOM and scroll position. */
+private fun youtubeChatTheme(dark: Boolean) = """
+    (async () => {
+        const url = new URL(location.href);
+        if (url.hostname !== 'www.youtube.com' || url.pathname !== '/live_chat') return;
+        const base = document.querySelector('link#base-css');
+        if (!base) return;
+        const theme = '${if (dark) "1" else "0"}';
+        const styles = window.__tinyscreenChatStyles ??= new Map([[url.searchParams.get('dark_theme'), base.href]]);
+        window.__tinyscreenChatTheme = theme;
+        document.documentElement.toggleAttribute('dark', $dark);
+        window.postMessage({'yt-live-chat-set-dark-theme': $dark}, location.origin);
+        if (!styles.has(theme)) {
+            url.searchParams.set('dark_theme', theme);
+            const response = await fetch(url);
+            if (!response.ok) return;
+            const html = await response.text();
+            const link = html.match(/<link\b[^>]*\bid=["']base-css["'][^>]*>/i)?.[0];
+            const href = link?.match(/\bhref=["']([^"']+)["']/i)?.[1];
+            if (!href) return;
+            const css = new URL(href.replaceAll('&amp;', '&'), url);
+            if (css.origin !== location.origin) return;
+            styles.set(theme, css.href);
+        }
+        if (window.__tinyscreenChatTheme === theme && base.href !== styles.get(theme)) base.href = styles.get(theme);
+    })().catch(() => {});
+""".trimIndent()
+
+/** Twitch's own switch also updates its React theme and the chat composer's colors. */
+private fun twitchChatTheme(dark: Boolean) = """
+    (() => {
+        if (location.hostname !== 'www.twitch.tv' || !location.pathname.startsWith('/popout/')) return;
+        window.__tinyscreenChatDark = $dark;
+        if (window.__tinyscreenThemeTimer) return;
+        let opened = null, attempts = 0;
+        const focus = document.activeElement;
+        // Chat controls mount asynchronously. Only close the menu if this update opened it.
+        function apply() {
+            const toggle = document.getElementById('chat-settings-dark-mode');
+            if (toggle || ++attempts >= 50) {
+                if (toggle && toggle.checked !== window.__tinyscreenChatDark) toggle.click();
+                if (opened && toggle) {
+                    opened.click();
+                    if (focus && focus !== document.body) focus.focus({preventScroll: true});
+                }
+                clearInterval(window.__tinyscreenThemeTimer);
+                window.__tinyscreenThemeTimer = null;
+            } else if (!opened) {
+                opened = document.querySelector('[data-a-target=chat-settings]');
+                if (opened) opened.click();
+            }
+        }
+        window.__tinyscreenThemeTimer = setInterval(apply, 100);
+        apply();
+    })();
+""".trimIndent()
 
 /** Catches the URL a new window (target=_blank, window.open) would load, then throws the window away. */
 private class NewWindowProbe(private val onUrl: (String) -> Unit) : WebViewClient() {

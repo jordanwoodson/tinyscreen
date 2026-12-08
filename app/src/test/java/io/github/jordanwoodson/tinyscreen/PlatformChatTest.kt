@@ -37,14 +37,14 @@ class PlatformChatTest {
         ),
     )
 
-    private fun keys(tabs: List<ChatTab>) = tabs.map { it.key }
+    private fun destinations(tabs: List<ChatTab>) = tabs.map { (it as? ChatTab.Platform)?.chatUrl ?: it.key }
 
     private fun platform(tabs: List<ChatTab>, i: Int) = tabs[i] as ChatTab.Platform
 
     @Test
     fun offlineShowsDggAndDestinysKickChat() {
         val result = PlatformChats.tabs(offline, Content.Offline, emptyMap())
-        assertEquals(listOf("dgg", kickChat), keys(result.tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(result.tabs))
         assertEquals("Kick", platform(result.tabs, 1).label)
         assertEquals("https://kick.com/destiny", platform(result.tabs, 1).watchUrl)
         assertTrue(result.lookups.isEmpty())
@@ -67,7 +67,7 @@ class PlatformChatTest {
         val tabs = PlatformChats.tabs(info, content, emptyMap()).tabs
         assertEquals(
             listOf("dgg", kickChat, "https://www.youtube.com/live_chat?is_popout=1&dark_theme=1&v=wIKpoCsSA7E"),
-            keys(tabs),
+            destinations(tabs),
         )
         assertEquals("https://www.youtube.com/watch?v=wIKpoCsSA7E", platform(tabs, 2).watchUrl)
     }
@@ -75,40 +75,40 @@ class PlatformChatTest {
     @Test
     fun liveYoutubeWithoutIdFallsBackToChatUrlOrNothing() {
         val noId = StreamInfo(mapOf("youtube" to StreamEntry(live = true, platform = "youtube")))
-        assertEquals(listOf("dgg", kickChat), keys(PlatformChats.tabs(noId, Content.Offline, emptyMap()).tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(PlatformChats.tabs(noId, Content.Offline, emptyMap()).tabs))
         val withChatUrl = StreamInfo(mapOf("youtube" to StreamEntry(live = true, chatUrl = "https://www.youtube.com/live_chat?v=x", platform = "youtube")))
-        assertEquals("https://www.youtube.com/live_chat?v=x", keys(PlatformChats.tabs(withChatUrl, Content.Offline, emptyMap()).tabs)[2])
+        assertEquals("https://www.youtube.com/live_chat?v=x", destinations(PlatformChats.tabs(withChatUrl, Content.Offline, emptyMap()).tabs)[2])
     }
 
     @Test
     fun liveTwitchUsesTheChannelOrDestiny() {
         val named = StreamInfo(mapOf("twitch" to StreamEntry(live = true, id = "destiny", platform = "twitch")))
-        assertEquals("https://www.twitch.tv/popout/destiny/chat?darkpopout", keys(PlatformChats.tabs(named, Content.Offline, emptyMap()).tabs)[2])
+        assertEquals("https://www.twitch.tv/popout/destiny/chat?darkpopout", destinations(PlatformChats.tabs(named, Content.Offline, emptyMap()).tabs)[2])
         val odd = StreamInfo(mapOf("twitch" to StreamEntry(live = true, id = "https://example.com/x", platform = "twitch")))
-        assertEquals("https://www.twitch.tv/popout/destiny/chat?darkpopout", keys(PlatformChats.tabs(odd, Content.Offline, emptyMap()).tabs)[2])
+        assertEquals("https://www.twitch.tv/popout/destiny/chat?darkpopout", destinations(PlatformChats.tabs(odd, Content.Offline, emptyMap()).tabs)[2])
     }
 
     @Test
     fun liveRumbleNeedsTheNumericVideoId() {
         val info = StreamInfo(mapOf("rumble" to StreamEntry(live = true, id = "v6abcde", platform = "rumble")))
         val pending = PlatformChats.tabs(info, Content.Offline, emptyMap())
-        assertEquals(listOf("dgg", kickChat), keys(pending.tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(pending.tabs))
         assertEquals(setOf(ChatLookup("rumble", "v6abcde")), pending.lookups)
 
         val found = mapOf(ChatLookup("rumble", "v6abcde") to ChatLookupResult("https://rumble.com/chat/popup/359281535", "https://rumble.com/v60552h-x.html"))
         val done = PlatformChats.tabs(info, Content.Offline, found)
-        assertEquals(listOf("dgg", kickChat, "https://rumble.com/chat/popup/359281535"), keys(done.tabs))
+        assertEquals(listOf("dgg", kickChat, "https://rumble.com/chat/popup/359281535"), destinations(done.tabs))
         assertEquals("https://rumble.com/v60552h-x.html", platform(done.tabs, 2).watchUrl)
         assertTrue(done.lookups.isEmpty())
 
         val numeric = StreamInfo(mapOf("rumble" to StreamEntry(live = true, id = "359281535", platform = "rumble")))
-        assertEquals("https://rumble.com/chat/popup/359281535", keys(PlatformChats.tabs(numeric, Content.Offline, emptyMap()).tabs)[2])
+        assertEquals("https://rumble.com/chat/popup/359281535", destinations(PlatformChats.tabs(numeric, Content.Offline, emptyMap()).tabs)[2])
     }
 
     @Test
     fun liveFacebookShowsTheVideoComments() {
         val info = StreamInfo(mapOf("facebook" to StreamEntry(live = true, id = "destiny/videos/1234567890123", platform = "facebook")))
-        assertEquals("https://www.facebook.com/destiny/videos/1234567890123", keys(PlatformChats.tabs(info, Content.Offline, emptyMap()).tabs)[2])
+        assertEquals("https://www.facebook.com/destiny/videos/1234567890123", destinations(PlatformChats.tabs(info, Content.Offline, emptyMap()).tabs)[2])
         val noId = StreamInfo(mapOf("facebook" to StreamEntry(live = true, platform = "facebook")))
         assertEquals(2, PlatformChats.tabs(noId, Content.Offline, emptyMap()).tabs.size)
     }
@@ -117,8 +117,23 @@ class PlatformChatTest {
     fun hostedKickStreamGetsALabelledTab() {
         val hosting = Hosting(id = "anythingelse", platform = "kick", displayName = "anythingelse", live = true)
         val tabs = PlatformChats.tabs(offline, Content.Host(hosting, Embed("kick", "anythingelse")), emptyMap()).tabs
-        assertEquals(listOf("dgg", kickChat, "https://kick.com/popout/anythingelse/chat"), keys(tabs))
+        assertEquals(listOf("dgg", kickChat, "https://kick.com/popout/anythingelse/chat"), destinations(tabs))
         assertEquals("Kick · anythingelse", platform(tabs, 2).label)
+    }
+
+    @Test
+    fun changingThemeKeepsTheSameChannelOrVideoTab() {
+        val info = StreamInfo(mapOf("youtube" to StreamEntry(live = true, id = "CaseSensitive", platform = "youtube")))
+        val content = Content.Embedded(Embed("twitch", "xQc"), null)
+        val dark = PlatformChats.tabs(info, content, emptyMap(), dark = true)
+        val light = PlatformChats.tabs(info, content, emptyMap(), dark = false)
+        assertEquals(dark.tabs.map { it.key }, light.tabs.map { it.key })
+        assertEquals("twitch:xqc", light.otherStream)
+        assertEquals("youtube:CaseSensitive", platform(light.tabs, 2).key)
+        assertTrue(platform(dark.tabs, 2).chatUrl != platform(light.tabs, 2).chatUrl)
+        assertTrue(platform(dark.tabs, 3).chatUrl != platform(light.tabs, 3).chatUrl)
+        val other = PlatformChats.tabs(info, Content.Embedded(Embed("twitch", "destiny"), null), emptyMap())
+        assertTrue(other.otherStream != light.otherStream)
     }
 
     @Test
@@ -132,7 +147,7 @@ class PlatformChatTest {
     @Test
     fun embeddingDestinysOwnKickDoesNotDuplicateTheTab() {
         val tabs = PlatformChats.tabs(offline, Content.Embedded(Embed("kick", "Destiny"), null), emptyMap()).tabs
-        assertEquals(listOf("dgg", kickChat), keys(tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(tabs))
     }
 
     @Test
@@ -140,7 +155,7 @@ class PlatformChatTest {
         listOf(Embed("kick-vod", "Destiny/489b8b26-8a97-400f-9845-13d8f6fa6d1b"), Embed("twitch-vod", "123"), Embed("vimeo", "1234"))
             .forEach { embed ->
                 val result = PlatformChats.tabs(offline, Content.Embedded(embed, null), emptyMap())
-                assertEquals(listOf("dgg", kickChat), keys(result.tabs))
+                assertEquals(listOf("dgg", kickChat), destinations(result.tabs))
                 assertTrue(result.lookups.isEmpty())
             }
     }
@@ -159,7 +174,7 @@ class PlatformChatTest {
         assertTrue(known.lookups.isEmpty())
         assertEquals("YouTube · Sky News", platform(known.tabs, 2).label)
         assertEquals(ChatUrls.youtube("fgASZeqF_cQ"), platform(known.tabs, 2).chatUrl)
-        assertEquals(ChatUrls.youtube("fgASZeqF_cQ"), known.otherStream)
+        assertEquals(platform(known.tabs, 2).key, known.otherStream)
         // Waiting on the lookup, there's no tab for the stream yet
         assertEquals(null, unknown.otherStream)
     }
@@ -168,7 +183,7 @@ class PlatformChatTest {
     fun destinysOwnStreamOnBigscreenIsNotAnOtherStream() {
         val content = Content.Embedded(Embed("kick", "destiny"), null)
         val tabs = PlatformChats.tabs(offline, content, emptyMap())
-        assertEquals(listOf("dgg", kickChat), keys(tabs.tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(tabs.tabs))
         assertEquals(null, tabs.otherStream)
     }
 
@@ -184,8 +199,8 @@ class PlatformChatTest {
     fun settingsHidePlatformsAndOtherStreams() {
         val hosting = Hosting(id = "anythingelse", platform = "kick", displayName = "anythingelse", live = true)
         val content = Content.Host(hosting, Embed("kick", "anythingelse"))
-        assertEquals(listOf("dgg"), keys(PlatformChats.tabs(offline, content, emptyMap(), ChatTabOptions(hidden = setOf("kick"))).tabs))
-        assertEquals(listOf("dgg", kickChat), keys(PlatformChats.tabs(offline, content, emptyMap(), ChatTabOptions(otherStreams = false)).tabs))
+        assertEquals(listOf("dgg"), destinations(PlatformChats.tabs(offline, content, emptyMap(), ChatTabOptions(hidden = setOf("kick"))).tabs))
+        assertEquals(listOf("dgg", kickChat), destinations(PlatformChats.tabs(offline, content, emptyMap(), ChatTabOptions(otherStreams = false)).tabs))
         val youtube = PlatformChats.tabs(offline, Content.Embedded(Embed("youtube", "abcdefghijk"), null), emptyMap(), ChatTabOptions(hidden = setOf("youtube")))
         assertTrue(youtube.lookups.isEmpty())
     }
