@@ -2,6 +2,7 @@ package io.github.jordanwoodson.tinyscreen.settings
 
 import android.content.Context
 import android.util.Log
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
@@ -26,12 +27,26 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import io.github.jordanwoodson.tinyscreen.net.Http
 import java.io.IOException
+import java.util.UUID
 
 /** A damaged settings file starts over from the defaults instead of crashing every launch. */
 internal val settingsCorruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 
+private val hideNsflKey = booleanPreferencesKey("hide_nsfl")
+private val hideNsfwKey = booleanPreferencesKey("hide_nsfw")
+
+internal object SeparateNsflFilter : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences) = hideNsflKey !in currentData
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().also { it[hideNsflKey] = currentData[hideNsfwKey] ?: false }
+
+    override suspend fun cleanUp() = Unit
+}
+
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
+    produceMigrations = { listOf(SeparateNsflFilter) },
     corruptionHandler = settingsCorruptionHandler,
 )
 
@@ -220,9 +235,9 @@ data class AppSettings(
     fun withSavedPlayerPreset(name: String): AppSettings {
         val clean = name.trim().take(32)
         if (clean.isEmpty()) return this
-        val id = clean.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "preset-${System.currentTimeMillis()}" }
+        val id = customPlayerPresets.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.id ?: UUID.randomUUID().toString()
         val entry = CustomPlayerPreset(id = id, name = clean, config = playerControls.sanitized())
-        val updated = (customPlayerPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+        val updated = (customPlayerPresets.filterNot { it.name.equals(clean, ignoreCase = true) } + entry)
             .takeLast(MAX_CUSTOM_PRESETS)
         return copy(customPlayerPresets = updated)
     }
@@ -239,9 +254,9 @@ data class AppSettings(
     fun withSavedNormalUiPreset(name: String): AppSettings {
         val clean = name.trim().take(32)
         if (clean.isEmpty()) return this
-        val id = presetIdFor(clean)
+        val id = customNormalUiPresets.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.id ?: UUID.randomUUID().toString()
         val entry = CustomNormalUiPreset(id = id, name = clean, config = normalUi.sanitized().copy(cinemaRestore = null))
-        val updated = (customNormalUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+        val updated = (customNormalUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) } + entry)
             .takeLast(MAX_CUSTOM_PRESETS)
         return copy(customNormalUiPresets = updated)
     }
@@ -258,18 +273,15 @@ data class AppSettings(
     fun withSavedUnfoldedUiPreset(name: String): AppSettings {
         val clean = name.trim().take(32)
         if (clean.isEmpty()) return this
-        val id = presetIdFor(clean)
+        val id = customUnfoldedUiPresets.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.id ?: UUID.randomUUID().toString()
         val entry = CustomUnfoldedUiPreset(id = id, name = clean, config = unfoldedUi.sanitized())
-        val updated = (customUnfoldedUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) || it.id == id } + entry)
+        val updated = (customUnfoldedUiPresets.filterNot { it.name.equals(clean, ignoreCase = true) } + entry)
             .takeLast(MAX_CUSTOM_PRESETS)
         return copy(customUnfoldedUiPresets = updated)
     }
 
     fun withoutCustomUnfoldedUiPreset(id: String): AppSettings =
         copy(customUnfoldedUiPresets = customUnfoldedUiPresets.filterNot { it.id == id })
-
-    private fun presetIdFor(cleanName: String): String =
-        cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "preset-${System.currentTimeMillis()}" }
 
     companion object {
         val chatLineChoices = listOf(150, 300, 500, 1000)
@@ -331,8 +343,6 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         val greentext = booleanPreferencesKey("greentext")
         val formatEmbedLinks = booleanPreferencesKey("format_embed_links")
         val inlineLinkPreviews = booleanPreferencesKey("inline_link_previews")
-        val hideNsfw = booleanPreferencesKey("hide_nsfw")
-        val hideNsfl = booleanPreferencesKey("hide_nsfl")
         val blurTaggedLinks = booleanPreferencesKey("blur_tagged_links")
         val showJoinLeave = booleanPreferencesKey("show_join_leave")
         val showCombos = booleanPreferencesKey("show_combos")
@@ -429,8 +439,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
             greentext = this[Keys.greentext] ?: d.greentext,
             formatEmbedLinks = this[Keys.formatEmbedLinks] ?: d.formatEmbedLinks,
             inlineLinkPreviews = this[Keys.inlineLinkPreviews] ?: d.inlineLinkPreviews,
-            hideNsfw = this[Keys.hideNsfw] ?: d.hideNsfw,
-            hideNsfl = this[Keys.hideNsfl] ?: this[Keys.hideNsfw] ?: d.hideNsfl,
+            hideNsfw = this[hideNsfwKey] ?: d.hideNsfw,
+            hideNsfl = this[hideNsflKey] ?: d.hideNsfl,
             blurTaggedLinks = this[Keys.blurTaggedLinks] ?: d.blurTaggedLinks,
             showJoinLeave = this[Keys.showJoinLeave] ?: d.showJoinLeave,
             showCombos = this[Keys.showCombos] ?: d.showCombos,
@@ -532,8 +542,8 @@ class SettingsRepository(private val store: DataStore<Preferences>, scope: Corou
         putIfChanged(Keys.greentext, old.greentext, new.greentext)
         putIfChanged(Keys.formatEmbedLinks, old.formatEmbedLinks, new.formatEmbedLinks)
         putIfChanged(Keys.inlineLinkPreviews, old.inlineLinkPreviews, new.inlineLinkPreviews)
-        putIfChanged(Keys.hideNsfw, old.hideNsfw, new.hideNsfw)
-        putIfChanged(Keys.hideNsfl, old.hideNsfl, new.hideNsfl)
+        putIfChanged(hideNsfwKey, old.hideNsfw, new.hideNsfw)
+        putIfChanged(hideNsflKey, old.hideNsfl, new.hideNsfl)
         putIfChanged(Keys.blurTaggedLinks, old.blurTaggedLinks, new.blurTaggedLinks)
         putIfChanged(Keys.showJoinLeave, old.showJoinLeave, new.showJoinLeave)
         putIfChanged(Keys.showCombos, old.showCombos, new.showCombos)

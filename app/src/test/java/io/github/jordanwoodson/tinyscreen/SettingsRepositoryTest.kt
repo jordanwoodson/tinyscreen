@@ -25,6 +25,7 @@ import io.github.jordanwoodson.tinyscreen.settings.PlayerPreset
 import io.github.jordanwoodson.tinyscreen.settings.PortraitDetailsBar
 import io.github.jordanwoodson.tinyscreen.settings.PortraitVideoSize
 import io.github.jordanwoodson.tinyscreen.settings.Quality
+import io.github.jordanwoodson.tinyscreen.settings.SeparateNsflFilter
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
@@ -68,7 +69,7 @@ class SettingsRepositoryTest {
         .also { scopes += it }
 
     private fun repository(scope: CoroutineScope = newScope()) = SettingsRepository(
-        PreferenceDataStoreFactory.create(corruptionHandler = settingsCorruptionHandler, scope = scope) { file },
+        PreferenceDataStoreFactory.create(corruptionHandler = settingsCorruptionHandler, migrations = listOf(SeparateNsflFilter), scope = scope) { file },
         scope,
     )
 
@@ -228,6 +229,45 @@ class SettingsRepositoryTest {
         val read = withTimeout(10_000) { repo.settings.first { it.pureBlack } }
         assertEquals(AppSettings().copy(pureBlack = true), read)
         assertTrue(failures.toString(), failures.isEmpty())
+    }
+
+    @Test
+    fun freshNsfwAndNsflSwitchesAreIndependent() = runBlocking {
+        val repo = repository()
+        repo.update { it.copy(hideNsfw = true) }
+        assertFalse(repo.current().hideNsfl)
+        repo.update { it.copy(hideNsfw = false, hideNsfl = true) }
+        assertTrue(repo.current().hideNsfl)
+        assertFalse(repo.current().hideNsfw)
+    }
+
+    @Test
+    fun legacyNsflIsSeededOnlyOnce() = runBlocking {
+        val old = newScope()
+        PreferenceDataStoreFactory.create(scope = old) { file }.edit {
+            it[booleanPreferencesKey("hide_nsfw")] = true
+        }
+        old.coroutineContext.job.cancelAndJoin()
+        val repo = repository()
+        assertTrue(repo.current().hideNsfl)
+        repo.update { it.copy(hideNsfw = false) }
+        assertTrue(repo.current().hideNsfl)
+    }
+
+    @Test
+    fun presetNamesCanDifferOnlyByPunctuation() {
+        fun save(settings: AppSettings, name: String) = settings.withSavedPlayerPreset(name)
+            .withSavedNormalUiPreset(name).withSavedUnfoldedUiPreset(name)
+        fun ids(settings: AppSettings) = listOf(
+            settings.customPlayerPresets.map { it.id },
+            settings.customNormalUiPresets.map { it.id },
+            settings.customUnfoldedUiPresets.map { it.id },
+        )
+        val both = save(save(AppSettings(), "Night"), "Night!")
+        ids(both).forEach { assertEquals(2, it.distinct().size) }
+        val replaced = save(both, "NIGHT!")
+        assertEquals(ids(both), ids(replaced))
+        assertEquals(listOf("Night", "NIGHT!"), replaced.customPlayerPresets.map { it.name })
     }
 
     @Test
