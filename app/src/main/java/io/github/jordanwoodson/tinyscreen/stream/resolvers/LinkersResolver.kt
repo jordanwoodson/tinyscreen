@@ -5,7 +5,9 @@ import io.github.jordanwoodson.tinyscreen.net.HttpException
 import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
 import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import kotlinx.serialization.json.JsonNull
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 /**
@@ -43,11 +45,15 @@ class LinkersResolver : StreamResolver {
         /** The stream in a bootstrap answer; throws [StreamOfflineException] when the channel isn't live. */
         internal fun parseBootstrap(body: String, channelId: String): ResolvedStream {
             val channel = Http.json.parseToJsonElement(body)["channel"]
-            val playback = channel["playback"]
-            val url = playback["url"].string?.takeIf { it.startsWith("https://") }
-            if (channel["state"].string != "live" || url == null || playback["protocol"].string.let { it != null && it != "hls" }) {
+            if (channel == JsonNull || channel["state"].string == "offline") {
                 throw StreamOfflineException(channel["name"].string ?: channelId)
             }
+            check(channel["state"].string == "live") { "Linkers has no live status for $channelId" }
+            val playback = channel["playback"]
+            val protocol = playback["protocol"].string
+            check(protocol == null || protocol == "hls") { "Unsupported Linkers playback protocol: $protocol" }
+            val url = playback["url"].string?.takeIf { it.toHttpUrlOrNull()?.isHttps == true }
+                ?: error("Linkers has no HLS URL for $channelId")
             return ResolvedStream(
                 url = url,
                 kind = StreamKind.Hls,

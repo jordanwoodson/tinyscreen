@@ -20,15 +20,21 @@ class LinkersResolverTest {
     }
 
     @Test
-    fun `a channel that is offline or still starting has nothing to play`() {
+    fun `offline and missing channels have nothing to play`() {
         assertThrows(StreamOfflineException::class.java) {
             LinkersResolver.parseBootstrap(bootstrap(state = "offline", playback = "null"), "ozma")
         }
         assertThrows(StreamOfflineException::class.java) {
-            LinkersResolver.parseBootstrap(bootstrap(state = "live", playback = "null"), "ozma")
-        }
-        assertThrows(StreamOfflineException::class.java) {
             LinkersResolver.parseBootstrap("""{"channel":null,"me":null}""", "ozma")
+        }
+    }
+
+    @Test
+    fun liveChannelsWithoutNativePlaybackCanUseTheWebPlayer() {
+        for (playback in listOf("null", PLAYBACK.replace("https://", "http://"), PLAYBACK.replace("hls", "webrtc"), """{"url":"https://"}""")) {
+            assertThrows(IllegalStateException::class.java) {
+                LinkersResolver.parseBootstrap(bootstrap(state = "live", playback = playback), "ozma")
+            }
         }
     }
 
