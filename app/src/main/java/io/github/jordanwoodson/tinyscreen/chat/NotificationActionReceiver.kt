@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,6 +20,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             ChatNotifier.ACTION_DISMISS -> graph.chatNotifications.onDismissed(from)
             ChatNotifier.ACTION_REPLY -> {
                 val target = from ?: return
+                if (intent.data != ChatNotifier.whisperUri(target)) return
                 val reply = RemoteInput.getResultsFromIntent(intent)
                     ?.getCharSequence(ChatNotifier.KEY_DIRECT_REPLY)
                     ?.toString()
@@ -27,13 +29,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val pending = goAsync()
                 graph.scope.launch {
                     try {
-                        val chat = graph.chat
-                        if (chat.status.value != ConnectionStatus.Connected) {
-                            chat.start()
-                            withTimeoutOrNull(8_000) { chat.status.first { it == ConnectionStatus.Connected } }
-                        }
-                        if (chat.submitWhisper(target, reply)) {
-                            graph.chatNotifications.onDirectReplySent(target, chat.me.value?.nick, reply)
+                        graph.withReplyConnection { chat ->
+                            val account = chat.accountGeneration
+                            val state = awaitReply(
+                                connect = { chat.status.first { it == ConnectionStatus.Connected } },
+                                queue = { chat.queueNotificationReply(target, reply, account) },
+                            )
+                            graph.chatNotifications.onDirectReplyFinished(account, target, reply, state)
                         }
                     } finally {
                         pending.finish()
@@ -42,4 +44,19 @@ class NotificationActionReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** One broadcast deadline covers both connection and confirmation. Only a server ack means sent. */
+internal suspend fun awaitReply(
+    timeoutMs: Long = 8_000,
+    connect: suspend () -> Unit,
+    queue: suspend () -> Deferred<WhisperState>?,
+): WhisperState {
+    var fallback = WhisperState.Failed
+    return withTimeoutOrNull(timeoutMs) {
+        connect()
+        val delivery = queue() ?: return@withTimeoutOrNull WhisperState.Failed
+        fallback = WhisperState.Unconfirmed
+        delivery.await()
+    } ?: fallback
 }

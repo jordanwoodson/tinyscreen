@@ -10,8 +10,10 @@ import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.Times
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -218,6 +220,7 @@ class ChatRepository(
     private var attempts = 0
     private var reconnectJob: Job? = null
     @Volatile private var wanted = false
+    internal val connectionWanted get() = wanted
     private var stopReconnecting = false
     private var nextKey = 1L
     private val recentHashes = LinkedHashSet<String>()
@@ -478,6 +481,7 @@ class ChatRepository(
             "PRIVMSG" -> o?.let { onWhisper(it, history) }
             "PRIVMSGSENT" -> pendingWhispers.removeFirstOrNull()?.let { sent ->
                 // Confirmed in the conversation; only a /w from main chat gets a line there
+                sent.delivery?.complete(WhisperState.Sent)
                 markWhisper(sent, WhisperState.Sent, null)
                 if (!sent.fromDm) info(InfoKind.Info, "Your message has been sent.")
             }
@@ -1273,6 +1277,13 @@ class ChatRepository(
     /** Sends from the conversation screen. Returns whether it went, so a failed draft can stay put. */
     suspend fun submitWhisper(nick: String, text: String): Boolean = withContext(dispatcher) { whisper(nick, text, fromDm = true) }
 
+    internal suspend fun queueNotificationReply(nick: String, text: String, account: Long): Deferred<WhisperState>? =
+        withContext(dispatcher) {
+            if (accountGeneration != account) return@withContext null
+            val delivery = CompletableDeferred<WhisperState>()
+            delivery.takeIf { whisper(nick, text, fromDm = true, delivery = delivery) }
+        }
+
     /** Sends a whisper that wasn't sent again; its old bubble goes once the new one is on its way. */
     suspend fun retryWhisper(message: WhisperMessage): Boolean = withContext(dispatcher) {
         val nick = _openConversation.value ?: return@withContext false
@@ -1287,18 +1298,19 @@ class ChatRepository(
     /** Why the last whisper from the conversation screen couldn't be sent. */
     val whisperNotice: StateFlow<String?> = _whisperNotice.asStateFlow()
 
-    private class PendingWhisper(val nick: String, val text: String, val fromDm: Boolean, val at: Long)
+    private class PendingWhisper(val nick: String, val text: String, val fromDm: Boolean, val delivery: CompletableDeferred<WhisperState>?)
     private val pendingWhispers = ArrayDeque<PendingWhisper>()
     /** Whether the last frame sent was a whisper, so an error that follows belongs to it. */
     private var lastSendWasWhisper = false
 
-    private fun whisper(nick: String, text: String, fromDm: Boolean): Boolean {
+    private fun whisper(nick: String, text: String, fromDm: Boolean, delivery: CompletableDeferred<WhisperState>? = null): Boolean {
         val msg = text.trim()
         if (msg.isEmpty()) return false
         val problem = when {
             !validNick(nick) -> "Invalid nick - /msg nick message"
             nick.equals(_me.value?.nick, ignoreCase = true) -> "Cannot send a message to yourself"
             socket == null || _status.value != ConnectionStatus.Connected -> ERRORS.getValue("notconnected")
+            pendingWhispers.size >= 20 -> "Waiting for earlier replies to be confirmed"
             else -> null
         }
         if (problem != null) {
@@ -1308,8 +1320,7 @@ class ChatRepository(
         if (!sendRaw("PRIVMSG", buildJsonObject { put("nick", nick); put("data", msg) })) return false
         lastSendWasWhisper = true
         _whisperNotice.value = null
-        pendingWhispers.addLast(PendingWhisper(nick, msg, fromDm, now()))
-        while (pendingWhispers.size > 20) pendingWhispers.removeFirst()
+        pendingWhispers.addLast(PendingWhisper(nick, msg, fromDm, delivery))
         if (_openConversation.value.equals(nick, ignoreCase = true)) {
             _conversationMessages.value = _conversationMessages.value +
                 WhisperMessage(null, _me.value?.nick.orEmpty(), nick, msg, now(), state = WhisperState.Sending)
@@ -1324,6 +1335,7 @@ class ChatRepository(
      * bubbles say so until the inbox shows whether the server got them.
      */
     private fun dropPendingWhispers() {
+        pendingWhispers.forEach { it.delivery?.complete(WhisperState.Unconfirmed) }
         pendingWhispers.clear()
         lastSendWasWhisper = false
         val list = _conversationMessages.value
@@ -1343,11 +1355,12 @@ class ChatRepository(
     /** An error right after a whisper is about the whisper: show it in the conversation, not main chat. */
     private fun whisperFailed(code: String): Boolean {
         val whisperOnly = code in WHISPER_ONLY_ERRORS
-        val whisperSend = lastSendWasWhisper && code in WHISPER_SEND_ERRORS
+        val notificationSendError = pendingWhispers.firstOrNull()?.delivery != null && code in SEND_ERRORS
+        val whisperSend = lastSendWasWhisper && (code in WHISPER_SEND_ERRORS || notificationSendError)
         if (!whisperOnly && !whisperSend) return false
-        while (pendingWhispers.isNotEmpty() && now() - pendingWhispers.first().at >= 15_000) pendingWhispers.removeFirst()
         val sent = pendingWhispers.removeFirstOrNull() ?: return false
         if (!sent.fromDm) return false
+        sent.delivery?.complete(WhisperState.Failed)
         markWhisper(sent, WhisperState.Failed, ERRORS[code] ?: code)
         return true
     }
@@ -1741,6 +1754,7 @@ class ChatRepository(
         _whisperNotice.value = null
         _conversationLoadFailed.value = false
         whisperDrafts.clear()
+        pendingWhispers.forEach { it.delivery?.complete(WhisperState.Unconfirmed) }
         pendingWhispers.clear()
         sentHistory.clear()
         publishSentHistory()

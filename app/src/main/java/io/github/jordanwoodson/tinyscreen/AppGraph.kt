@@ -48,6 +48,25 @@ class AppGraph(val app: Application) {
     private var idleJob: Job? = null
     private var pausedSockets = false
 
+    private var notificationReplies = 0
+    private var releaseReplySocket = false
+    private val playing get() = playerLazy.isInitialized() && playerLazy.value.player.isPlaying
+
+    /** On the main dispatcher, borrow native chat through the acknowledgment, including overlapping replies. */
+    internal suspend fun <T> withReplyConnection(block: suspend (ChatRepository) -> T): T {
+        val repository = chat
+        if (notificationReplies++ == 0) releaseReplySocket = !repository.connectionWanted
+        try {
+            repository.start()
+            return block(repository)
+        } finally {
+            if (--notificationReplies == 0 && releaseReplySocket) {
+                if ((!inForeground || settings.settings.value.webChat) && !playing) repository.stop()
+                else if (!inForeground) armIdleCheck()
+            }
+        }
+    }
+
     init {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
@@ -76,7 +95,7 @@ class AppGraph(val app: Application) {
         }
         // Playback that stops in the background (paused, sleep timer) starts the countdown again
         scope.launch {
-            p.isPlaying.collect { playing -> if (!playing && !inForeground && !pausedSockets) armIdleCheck() }
+            p.isPlaying.collect { playing -> if (!playing && !inForeground) armIdleCheck() }
         }
         scope.launch {
             settings.settings.map { it.mixWithOtherApps }.distinctUntilChanged().collect { p.mixWithOtherApps = it }
@@ -125,10 +144,10 @@ class AppGraph(val app: Application) {
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(120_000)
-            val playing = playerLazy.isInitialized() && playerLazy.value.player.isPlaying
             if (!inForeground && !playing) {
                 pausedSockets = true
-                if (chatLazy.isInitialized()) chatLazy.value.stop()
+                if (notificationReplies > 0) releaseReplySocket = true
+                else if (chatLazy.isInitialized()) chatLazy.value.stop()
                 if (liveLazy.isInitialized()) liveLazy.value.stop()
             }
         }

@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -14,8 +16,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import io.github.jordanwoodson.tinyscreen.MainActivity
 import io.github.jordanwoodson.tinyscreen.R
+import okio.ByteString.Companion.encodeUtf8
 
 /**
  * Whisper and mention notifications, as conversations: one per person who whispers you, and one
@@ -24,6 +28,8 @@ import io.github.jordanwoodson.tinyscreen.R
 class ChatNotifier(private val context: Context) {
     private class Line(val from: String, val text: String, val timestamp: Long)
 
+    private val privatePrefs = context.getSharedPreferences("whisper_notifications", Context.MODE_PRIVATE)
+    private val delivered = DeliveredWhispers(privatePrefs)
     private val whispers = HashMap<String, ArrayDeque<Line>>()
     private val mentions = ArrayDeque<Line>()
     /** The socket and the background check can both see the same message; only notify once. */
@@ -31,6 +37,9 @@ class ChatNotifier(private val context: Context) {
 
     init {
         val manager = context.getSystemService(NotificationManager::class.java)
+        // Remove notifications from versions whose reply actions shared request codes.
+        manager.activeNotifications.filter { it.tag == null && it.notification.channelId == CHANNEL_WHISPERS }
+            .forEach { manager.cancel(it.id) }
         manager.createNotificationChannel(NotificationChannel(CHANNEL_WHISPERS, "Whispers", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(CHANNEL_MENTIONS, "Chat mentions", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(CHANNEL_LIVE, "Stream live alerts", NotificationManager.IMPORTANCE_DEFAULT))
@@ -39,36 +48,21 @@ class ChatNotifier(private val context: Context) {
     @Synchronized
     fun show(alert: ChatAlert, me: String?) {
         if (!canNotify()) return
-        val now = System.currentTimeMillis()
-        recent.entries.removeAll { now - it.value > DEDUPE_MS }
-        val key = "${alert::class.simpleName}|${alert.from.lowercase()}|${alert.timestamp / 1000}|${alert.text}"
-        val id = (alert as? ChatAlert.Whisper)?.id
-        if (id == null) {
-            if ("identified:$key" in recent || recent.put("text:$key", now) != null) return
-        } else {
-            if (recent.put("id:$id", now) != null) return
-            recent["identified:$key"] = now
-            if (recent.remove("text:$key") != null) return
-        }
         val line = Line(alert.from, alert.text, alert.timestamp)
         when (alert) {
             is ChatAlert.Whisper -> {
+                if (!delivered.record(alert)) return
                 val nickKey = alert.from.lowercase()
                 val lines = whispers.getOrPut(nickKey) { ArrayDeque() }
                 lines.addLast(line)
                 while (lines.size > MAX_LINES) lines.removeFirst()
-                val id = whisperId(nickKey)
-                post(
-                    id = id,
-                    channel = CHANNEL_WHISPERS,
-                    style = conversation(me, lines, title = null),
-                    title = alert.from,
-                    intent = open(id, alert.from),
-                    delete = dismissIntent(id, alert.from),
-                    replyTo = alert.from,
-                )
+                postWhisper(alert.from, me)
             }
             is ChatAlert.Mention -> {
+                val now = System.currentTimeMillis()
+                recent.entries.removeAll { now - it.value > DEDUPE_MS }
+                val key = "${alert.from.lowercase()}|${alert.timestamp / 1000}|${alert.text}"
+                if (recent.put(key, now) != null) return
                 mentions.addLast(line)
                 while (mentions.size > MAX_LINES) mentions.removeFirst()
                 post(
@@ -84,23 +78,40 @@ class ChatNotifier(private val context: Context) {
         }
     }
 
-    /** Appends an inline reply we just sent from the notification shade so the conversation stays current. */
+    /** Show confirmed replies in the conversation and keep unsuccessful replies editable in the shade. */
     @Synchronized
-    fun appendOutgoingWhisper(toNick: String, me: String?, text: String) {
+    fun finishReply(toNick: String, me: String?, text: String, state: WhisperState) {
         if (!canNotify()) return
         val nickKey = toNick.lowercase()
-        val lines = whispers.getOrPut(nickKey) { ArrayDeque() }
-        lines.addLast(Line(me ?: "You", text, System.currentTimeMillis()))
-        while (lines.size > MAX_LINES) lines.removeFirst()
-        val id = whisperId(nickKey)
+        val draftKey = "draft:$nickKey"
+        if (state == WhisperState.Sent) {
+            privatePrefs.edit { remove(draftKey); remove("failed:$nickKey") }
+            val lines = whispers.getOrPut(nickKey) { ArrayDeque() }
+            lines.addLast(Line(me ?: "You", text, System.currentTimeMillis()))
+            while (lines.size > MAX_LINES) lines.removeFirst()
+        } else {
+            privatePrefs.edit { putString(draftKey, text); putBoolean("failed:$nickKey", state == WhisperState.Failed) }
+        }
+        postWhisper(toNick, me)
+    }
+
+    private fun postWhisper(nick: String, me: String?) {
+        val key = nick.lowercase()
+        val style = conversation(me, whispers[key].orEmpty(), title = null)
+        val draft = privatePrefs.getString("draft:$key", null)
+        if (draft != null) {
+            val status = if (privatePrefs.getBoolean("failed:$key", false)) "Reply not sent" else "Reply unconfirmed"
+            style.addMessage("$status · $draft", System.currentTimeMillis(), Person.Builder().setName("Tinyscreen").build())
+        }
         post(
-            id = id,
+            id = WHISPER_ID,
             channel = CHANNEL_WHISPERS,
-            style = conversation(me, lines, title = null),
-            title = toNick,
-            intent = open(id, toNick),
-            delete = dismissIntent(id, toNick),
-            replyTo = toNick,
+            style = style,
+            title = nick,
+            intent = open(WHISPER_ID, nick),
+            delete = dismissIntent(WHISPER_ID, nick),
+            replyTo = nick,
+            draft = draft,
         )
     }
 
@@ -139,6 +150,7 @@ class ChatNotifier(private val context: Context) {
         whispers.clear()
         mentions.clear()
         recent.clear()
+        privatePrefs.edit { clear() }
     }
 
     /** You've opened the conversation, so its notification is read. */
@@ -146,7 +158,8 @@ class ChatNotifier(private val context: Context) {
     fun clearWhisper(nick: String) {
         val key = nick.lowercase()
         whispers.remove(key)
-        runCatching { NotificationManagerCompat.from(context).cancel(whisperId(key)) }
+        privatePrefs.edit { remove("draft:$key"); remove("failed:$key") }
+        runCatching { NotificationManagerCompat.from(context).cancel(key, WHISPER_ID) }
     }
 
     /** Back in the app, chat itself shows the mentions. */
@@ -181,6 +194,7 @@ class ChatNotifier(private val context: Context) {
         intent: PendingIntent,
         delete: PendingIntent,
         replyTo: String?,
+        draft: String? = null,
     ) {
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
@@ -191,12 +205,18 @@ class ChatNotifier(private val context: Context) {
             .setContentIntent(intent)
             .setDeleteIntent(delete)
         if (replyTo != null) {
-            val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Reply to $replyTo").build()
+            val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Reply to $replyTo").apply {
+                if (draft != null) {
+                    setChoices(arrayOf(draft))
+                    setEditChoicesBeforeSending(RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED)
+                }
+            }.build()
             val replyIntent = PendingIntent.getBroadcast(
                 context,
                 id + 50_000,
                 Intent(context, NotificationActionReceiver::class.java)
                     .setAction(ACTION_REPLY)
+                    .setData(whisperUri(replyTo))
                     .putExtra(EXTRA_WHISPER_FROM, replyTo),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
@@ -211,7 +231,7 @@ class ChatNotifier(private val context: Context) {
         // Checked again here: the permission can be revoked at any time
         if (!canNotify()) return
         try {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            NotificationManagerCompat.from(context).notify(replyTo?.lowercase(), id, notification)
         } catch (e: SecurityException) {
             Log.w("ChatNotifier", "notification permission was revoked", e)
         }
@@ -222,7 +242,7 @@ class ChatNotifier(private val context: Context) {
         requestCode + 100_000,
         Intent(context, NotificationActionReceiver::class.java)
             .setAction(ACTION_DISMISS)
-            .apply { whisperFrom?.let { putExtra(EXTRA_WHISPER_FROM, it) } },
+            .apply { whisperFrom?.let { data = whisperUri(it); putExtra(EXTRA_WHISPER_FROM, it) } },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -231,11 +251,9 @@ class ChatNotifier(private val context: Context) {
         requestCode,
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .apply { whisperFrom?.let { putExtra(EXTRA_WHISPER_FROM, it) } },
+            .apply { whisperFrom?.let { data = whisperUri(it); putExtra(EXTRA_WHISPER_FROM, it) } },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-
-    private fun whisperId(key: String) = WHISPER_ID_BASE + (key.hashCode() and 0x7FFFFFFF) % 40_000
 
     companion object {
         private const val CHANNEL_WHISPERS = "chat_whispers"
@@ -244,7 +262,10 @@ class ChatNotifier(private val context: Context) {
         private val ACCOUNT_CHANNELS = setOf(CHANNEL_WHISPERS, CHANNEL_MENTIONS)
         private const val MENTIONS_ID = 2_000
         private const val LIVE_ID = 2_001
-        private const val WHISPER_ID_BASE = 10_000
+        internal fun whisperUri(nick: String): Uri =
+            Uri.Builder().scheme("tinyscreen").authority("whisper").appendPath(nick.lowercase()).build()
+
+        private const val WHISPER_ID = 10_000
         private const val MAX_LINES = 8
         private const val DEDUPE_MS = 30 * 60_000L
 
@@ -254,5 +275,26 @@ class ChatNotifier(private val context: Context) {
 
         /** On a whisper notification's intent: who sent it, so the app can open that conversation. */
         const val EXTRA_WHISPER_FROM = "io.github.jordanwoodson.tinyscreen.WHISPER_FROM"
+    }
+}
+
+/** Socket events have an id, while the overlapping inbox poll has only nick, time and text. */
+internal class DeliveredWhispers(private val prefs: SharedPreferences) {
+    fun record(alert: ChatAlert.Whisper): Boolean {
+        val receipts = prefs.getString(KEY, null)?.lines()?.toMutableList() ?: mutableListOf()
+        val fingerprint = "${alert.from.lowercase()}|${alert.timestamp / 1000}|${alert.text}".encodeUtf8().sha256().hex()
+        val unidentified = "-:$fingerprint"
+        val id = alert.id
+        if (id == null && receipts.any { it.endsWith(":$fingerprint") }) return false
+        if (id != null && receipts.any { it.startsWith("$id:") }) return false
+        val alreadyShown = receipts.remove(unidentified)
+        receipts.add(if (id == null) unidentified else "$id:$fingerprint")
+        prefs.edit { putString(KEY, receipts.takeLast(LIMIT).joinToString("\n")) }
+        return !alreadyShown
+    }
+
+    companion object {
+        private const val KEY = "delivered"
+        internal const val LIMIT = 256
     }
 }

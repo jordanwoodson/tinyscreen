@@ -62,8 +62,9 @@ class ChatNotifications(
         if (whisperFrom != null) notifier.clearWhisper(whisperFrom) else notifier.clearMentions()
     }
 
-    fun onDirectReplySent(toNick: String, me: String?, text: String) {
-        notifier.appendOutgoingWhisper(toNick, me, text)
+    @Synchronized
+    fun onDirectReplyFinished(account: Long, toNick: String, text: String, state: WhisperState) {
+        if (account == accountGeneration) notifier.finishReply(toNick, prefs.getString(ChatRepository.PREF_NICK, null), text, state)
     }
 
     @Synchronized

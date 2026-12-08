@@ -11,6 +11,7 @@
     <device-transfer>
         <exclude domain="sharedpref" path="recent_vods.xml" />
         <exclude domain="sharedpref" path="chat.xml" />
+        <exclude domain="sharedpref" path="whisper_notifications.xml" />
         <exclude domain="database" path="." />
         <exclude domain="root" path="app_webview/" />
     </device-transfer>
