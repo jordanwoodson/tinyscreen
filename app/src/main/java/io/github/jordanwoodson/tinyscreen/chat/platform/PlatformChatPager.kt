@@ -239,7 +239,7 @@ fun PlatformChatPager(
                 tabMenu = tabMenu,
             )
         }
-        ChatPages(pager, tabs, model, settings, dggChat, onOpenEmbed, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
+        ChatPages(pager, tabs, model, vm, settings, dggChat, onOpenEmbed, onOpenUrl, Modifier.weight(1f).fillMaxWidth())
         if (!bar.hideStrip && bar.barAtBottom) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ChatTabStrip(
@@ -262,6 +262,7 @@ private fun ChatPages(
     pager: PagerState,
     tabs: List<ChatTab>,
     model: PlatformChatViewModel,
+    vm: BigscreenViewModel,
     settings: AppSettings,
     dggChat: @Composable (Modifier) -> Unit,
     onOpenEmbed: (Embed) -> Unit,
@@ -279,6 +280,8 @@ private fun ChatPages(
             ChatTab.Dgg -> dggChat(Modifier.fillMaxSize())
             is ChatTab.VodReplay -> VodChatReplayPane(
                 vodStartMs = tab.vodStartMs,
+                vm = vm,
+                selected = pager.currentPage == page && LocalPanelsVisible.current,
                 settings = settings,
                 onOpenEmbed = onOpenEmbed,
                 onOpenUrl = onOpenUrl,

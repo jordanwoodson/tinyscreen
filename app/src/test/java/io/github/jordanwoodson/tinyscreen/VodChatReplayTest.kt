@@ -1,9 +1,25 @@
 package io.github.jordanwoodson.tinyscreen
 
+import io.github.jordanwoodson.tinyscreen.chat.ChatFilter
+import io.github.jordanwoodson.tinyscreen.chat.ChatUser
+import io.github.jordanwoodson.tinyscreen.chat.EmoteSet
 import io.github.jordanwoodson.tinyscreen.chat.LoggedLine
+import io.github.jordanwoodson.tinyscreen.chat.MessageFormatter
+import io.github.jordanwoodson.tinyscreen.chat.ReplaySlice
+import io.github.jordanwoodson.tinyscreen.chat.replayLineContext
+import io.github.jordanwoodson.tinyscreen.chat.replayPositionMs
+import io.github.jordanwoodson.tinyscreen.player.PlaybackCheckpoint
+import io.github.jordanwoodson.tinyscreen.player.ResolvedStream
+import io.github.jordanwoodson.tinyscreen.player.StreamKind
+import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
+import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.ui.Playback
+import io.github.jordanwoodson.tinyscreen.web.WebMediaState
 import io.github.jordanwoodson.tinyscreen.chat.VodChatLogApi
 import io.github.jordanwoodson.tinyscreen.chat.VodChatWindows
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -95,7 +111,7 @@ class VodChatReplayTest {
     }
 
     @Test
-    fun `slices follow the playback moment and show what was said up to it`() {
+    fun `slices follow the playback moment and show what was said up to it`() = runBlocking {
         val at = ms("2026-12-05T22:04:00Z")
         val slice = VodChatWindows.slice(at)
         assertEquals(ms("2026-12-05T22:03:00Z") - VodChatWindows.LEAD_MS, VodChatWindows.startOf(slice))
@@ -107,12 +123,61 @@ class VodChatReplayTest {
 
         val page = VodChatLogApi.parsePage(fixture("page2.json"))
         val previous = VodChatLogApi.parsePage(fixture("page3.json"))
-        val shown = VodChatWindows.visible(listOf(previous, page), ms("2026-12-05T22:04:30Z"))
+        val emotes = EmoteSet()
+        val formatter = MessageFormatter({ emotes }, { false })
+        val windows = listOf(previous, page).map { ReplaySlice.Loaded(it).rows(emotes, formatter) }
+        val rows = VodChatWindows.timeline(windows, ChatFilter())
+        val end = VodChatWindows.endIndex(rows, ms("2026-12-05T22:04:30Z"))
+        val shown = rows.take(end)
         assertTrue(shown.all { it.timestamp <= ms("2026-12-05T22:04:30Z") })
         assertEquals(shown.sortedBy { it.timestamp }, shown)
-        assertEquals(shown.size, shown.distinct().size)
-        assertEquals("peacemellow", shown.first().nick)
-        assertEquals(3, VodChatWindows.visible(listOf(previous, page), ms("2026-12-05T22:04:30Z"), limit = 3).size)
-        assertTrue(VodChatWindows.visible(listOf(page), ms("2026-12-05T22:00:00Z")).isEmpty())
+        assertEquals(shown.size, shown.distinctBy { LoggedLine(it.user.nick, it.raw, it.timestamp) }.size)
+        assertEquals("peacemellow", shown.first().user.nick)
+        assertEquals(0, VodChatWindows.endIndex(rows, ms("2026-12-05T22:00:00Z")))
+    }
+
+    @Test
+    fun `replay filters before limiting rows and keeps messages at the same instant distinct`() = runBlocking {
+        val emotes = EmoteSet()
+        val formatter = MessageFormatter({ emotes }, { false })
+        val window = ReplaySlice.Loaded(listOf(
+            LoggedLine("A", "first", 10), LoggedLine("B", "second", 10),
+            LoggedLine("Me", "NSFW", 20), LoggedLine("B", "NSFL", 30), LoggedLine("B", "NSFW", 30),
+            LoggedLine("B", "mentions Muted", 40),
+        ) + List(VodChatWindows.SHOWN) { LoggedLine("Muted", "hidden $it", 50L + it) })
+        val formatted = window.rows(emotes, formatter)
+        assertSame(formatted, window.rows(emotes, formatter))
+        val settings = AppSettings(ignoredUsers = setOf("MUTED"), hideIgnoredMentions = true, hideNsfw = true, hideNsfl = true)
+        val rows = VodChatWindows.timeline(listOf(formatted, formatted), ChatFilter.from(settings, ChatUser(nick = "Me")))
+        assertEquals(listOf("first", "second", "NSFW"), rows.map { it.raw })
+        assertEquals(rows.size, rows.distinctBy { it.key }.size)
+        assertEquals(3, VodChatWindows.endIndex(rows, 500))
+        assertEquals(2, VodChatWindows.endIndex(rows, 10))
+        assertEquals(0, VodChatWindows.endIndex(rows, 9))
+    }
+
+    @Test
+    fun `replay rows use the active layout density and link settings`() {
+        for (density in ChatDensity.entries) {
+            for (enabled in listOf(true, false)) {
+                val settings = AppSettings(blurTaggedLinks = enabled, inlineLinkPreviews = !enabled)
+                val ctx = replayLineContext(settings, density, null, emptyMap(), java.text.SimpleDateFormat("HH:mm", java.util.Locale.US), emptyMap())
+                assertEquals(density, ctx.density)
+                assertEquals(enabled, ctx.blurTaggedLinks)
+                assertEquals(!enabled, ctx.inlineLinkPreviews)
+            }
+        }
+    }
+
+    @Test
+    fun `replay follows the active transport through a web fallback and a seek`() {
+        val embed = Embed("youtube", "video")
+        val native = Playback.Native(embed, ResolvedStream("url", StreamKind.Hls, isLive = false))
+        val web = Playback.Web(embed, "url", generation = 2, restore = PlaybackCheckpoint(22_000, true))
+        val state = WebMediaState(2, 33_000, true, false, null)
+        assertEquals(15_000L, native.replayPositionMs(15_000, state))
+        assertEquals(33_000L, web.replayPositionMs(0, state))
+        assertEquals(1_000L, web.replayPositionMs(0, state.copy(positionMs = 1_000)))
+        assertEquals(22_000L, web.replayPositionMs(0, state.copy(generation = 1)))
     }
 }

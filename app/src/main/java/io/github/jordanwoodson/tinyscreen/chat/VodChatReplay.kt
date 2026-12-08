@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -49,9 +49,15 @@ import io.github.jordanwoodson.tinyscreen.chat.ui.tagColors
 import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.player.rememberPlayerUiState
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
+import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.Times
+import io.github.jordanwoodson.tinyscreen.ui.BigscreenViewModel
+import io.github.jordanwoodson.tinyscreen.ui.LocalChatDensity
+import io.github.jordanwoodson.tinyscreen.ui.Playback
+import io.github.jordanwoodson.tinyscreen.web.WebMediaState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -147,17 +153,68 @@ object VodChatWindows {
 
     fun endOf(slice: Long): Long = (slice + 1) * SLICE_MS
 
-    /** The last [limit] lines of the [loaded] slices sent at or before [epochMs], oldest first. */
-    fun visible(loaded: Collection<List<LoggedLine>>, epochMs: Long, limit: Int = SHOWN): List<LoggedLine> =
-        loaded.asSequence().flatten().filter { it.timestamp <= epochMs }.distinct()
-            .sortedBy { it.timestamp }.toList().takeLast(limit)
+    /** Merge overlapping archive windows before selecting the rows around the playhead. */
+    internal fun timeline(windows: List<List<ChatLine.User>>, filter: ChatFilter): List<ChatLine.User> {
+        val rows = windows.asSequence().flatten()
+            .distinctBy { LoggedLine(it.user.nick, it.raw, it.timestamp) }
+            .sortedBy { it.timestamp }
+        var previousMs = Long.MIN_VALUE
+        var ordinal = 0
+        return rows.map { row ->
+            ordinal = if (row.timestamp == previousMs) ordinal + 1 else 0
+            previousMs = row.timestamp
+            // Ties share a millisecond. Their keys must stay distinct as the playhead and filters move.
+            if (ordinal == 0) row else row.copy(key = row.key + ordinal)
+        }.filterNot(filter::hidesText).toList()
+    }
+
+    /** First row after the playhead. This also works for backward seeks and equal timestamps. */
+    internal fun endIndex(rows: List<ChatLine.User>, epochMs: Long): Int {
+        var lo = 0
+        var hi = rows.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (rows[mid].timestamp <= epochMs) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
 }
 
+internal fun Playback.replayPositionMs(nativePositionMs: Long, web: WebMediaState?): Long = when (this) {
+    is Playback.Native -> nativePositionMs
+    is Playback.Web -> web?.takeIf { it.generation == generation }?.positionMs ?: restore?.positionMs ?: 0L
+    is Playback.Resolving -> restore?.positionMs ?: 0L
+    else -> 0L
+}.coerceAtLeast(0)
+
 /** What the pane knows about one slice of archived chat. */
-private sealed interface SliceState {
-    data object Loading : SliceState
-    data class Loaded(val lines: List<LoggedLine>) : SliceState
-    data class Failed(val atMs: Long) : SliceState
+internal sealed interface ReplaySlice {
+    data object Loading : ReplaySlice
+    class Loaded(private val lines: List<LoggedLine>) : ReplaySlice {
+        private var formattedWith: EmoteSet? = null
+        private var formatted = emptyList<ChatLine.User>()
+
+        // Called from the pane's main coroutine. Cancellation never publishes a partial window.
+        suspend fun rows(emotes: EmoteSet, formatter: MessageFormatter): List<ChatLine.User> {
+            if (formattedWith !== emotes) {
+                formatted = withContext(Dispatchers.Default) {
+                    lines.map { line ->
+                        ensureActive()
+                        val user = ChatUser(nick = line.nick)
+                        val f = formatter.format(line.text, user)
+                        ChatLine.User(
+                            key = line.timestamp shl 12, timestamp = line.timestamp, user = user, raw = line.text,
+                            segments = f.segments, action = f.action, greentext = f.greentext, sus = f.sus,
+                            linkTag = f.linkTag, mentions = f.mentions, hash = "",
+                        )
+                    }
+                }
+                formattedWith = emotes
+            }
+            return formatted
+        }
+    }
+    data class Failed(val atMs: Long) : ReplaySlice
 }
 
 /** After a failure the pane asks again by itself as playback moves on, but not sooner than this. */
@@ -169,70 +226,68 @@ private const val AUTO_RETRY_MS = 10_000L
 @Composable
 fun VodChatReplayPane(
     vodStartMs: Long,
+    vm: BigscreenViewModel,
+    selected: Boolean,
     settings: AppSettings,
     onOpenEmbed: (Embed) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // One entry per slice asked for. Loading lasts only while a fetch for that slice runs, so a fetch cancelled by
+    // seeking away never leaves the spinner behind when the pane comes back to a slice it already has.
+    var slices by remember(vodStartMs) { mutableStateOf<Map<Long, ReplaySlice>>(emptyMap()) }
+    var attempt by remember(vodStartMs) { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    if (!selected) return
+
     val context = LocalContext.current
     val graph = (context.applicationContext as TinyscreenApp).graph
     val chat = graph.chat
-    val playerState = rememberPlayerUiState(graph.player.player, progress = true)
+    val playback by vm.playback.collectAsStateWithLifecycle()
+    val nativePosition = if (playback is Playback.Native) rememberPlayerUiState(graph.player.player).positionMs else 0L
+    val webMedia = if (playback is Playback.Web) vm.webMediaState.collectAsStateWithLifecycle().value else null
     val emotes by chat.assets.emotes.collectAsStateWithLifecycle()
     val flairs by chat.assets.flairs.collectAsStateWithLifecycle()
     val me by chat.me.collectAsStateWithLifecycle()
 
-    val currentEpochMs = vodStartMs + playerState.positionMs.coerceAtLeast(0)
+    val currentEpochMs = vodStartMs + playback.replayPositionMs(nativePosition, webMedia)
     val slice = VodChatWindows.slice(currentEpochMs)
-    // One entry per slice asked for. Loading lasts only while a fetch for that slice runs, so a fetch cancelled by
-    // seeking away never leaves the spinner behind when the pane comes back to a slice it already has.
-    var slices by remember(vodStartMs) { mutableStateOf<Map<Long, SliceState>>(emptyMap()) }
-    var attempt by remember(vodStartMs) { mutableIntStateOf(0) }
     val state = slices[slice]
 
     LaunchedEffect(vodStartMs, slice, attempt) {
-        if (slices[slice] is SliceState.Loaded) return@LaunchedEffect
-        slices = slices + (slice to SliceState.Loading)
+        if (slices[slice] is ReplaySlice.Loaded) return@LaunchedEffect
+        slices = slices + (slice to ReplaySlice.Loading)
         val result = try {
-            SliceState.Loaded(VodChatLogApi.window(VodChatWindows.startOf(slice), VodChatWindows.endOf(slice)))
+            ReplaySlice.Loaded(VodChatLogApi.window(VodChatWindows.startOf(slice), VodChatWindows.endOf(slice)))
         } catch (e: CancellationException) {
-            if (slices[slice] == SliceState.Loading) slices = slices - slice
+            if (slices[slice] == ReplaySlice.Loading) slices = slices - slice
             throw e
         } catch (e: Exception) {
             Log.w("VodChatReplay", "Couldn't load archived chat", e)
-            SliceState.Failed(SystemClock.elapsedRealtime())
+            ReplaySlice.Failed(SystemClock.elapsedRealtime())
         }
         // Keep the slices around this one, so seeking back and forth stays cheap, and drop the rest.
         slices = (slices + (slice to result)).filterKeys { it in slice - 2..slice + 2 }
     }
     // A failed slice is asked for again as playback moves on (at most every AUTO_RETRY_MS), or with Retry.
     LaunchedEffect(state, currentEpochMs / AUTO_RETRY_MS) {
-        if (state is SliceState.Failed && SystemClock.elapsedRealtime() - state.atMs >= AUTO_RETRY_MS) attempt++
+        if (state is ReplaySlice.Failed && SystemClock.elapsedRealtime() - state.atMs >= AUTO_RETRY_MS) attempt++
     }
-    val loading = state == SliceState.Loading
-    val failed = state is SliceState.Failed
+    val failed = state is ReplaySlice.Failed
 
-    val loaded = listOf(slices[slice - 1], state).mapNotNull { (it as? SliceState.Loaded)?.lines }
-    val visibleLines = remember(loaded, currentEpochMs, emotes) {
-        VodChatWindows.visible(loaded, currentEpochMs)
-            .mapIndexed { idx, l ->
-                val user = ChatUser(nick = l.nick)
-                val f = chat.formatter.format(l.text, user)
-                ChatLine.User(
-                    key = (l.timestamp shl 10) + idx,
-                    timestamp = l.timestamp,
-                    user = user,
-                    raw = l.text,
-                    segments = f.segments,
-                    action = f.action,
-                    greentext = f.greentext,
-                    sus = f.sus,
-                    linkTag = f.linkTag,
-                    mentions = f.mentions,
-                    hash = "",
-                )
-            }
-            .reversed()
+    val previous = slices[slice - 1] as? ReplaySlice.Loaded
+    val current = state as? ReplaySlice.Loaded
+    val filter = remember(settings, me) { ChatFilter.from(settings, me) }
+    var prepared by remember(previous, current, emotes, filter) { mutableStateOf<List<ChatLine.User>?>(null) }
+    LaunchedEffect(previous, current, emotes, filter) {
+        val windows = listOfNotNull(previous, current).map { it.rows(emotes, chat.formatter) }
+        prepared = withContext(Dispatchers.Default) { VodChatWindows.timeline(windows, filter) }
+    }
+    val loading = state == ReplaySlice.Loading || (current != null && prepared == null)
+    val timeline = prepared.orEmpty()
+    val end = VodChatWindows.endIndex(timeline, currentEpochMs)
+    val visibleLines = remember(timeline, end) {
+        timeline.subList((end - VodChatWindows.SHOWN).coerceAtLeast(0), end).asReversed()
     }
 
     val locale = LocalConfiguration.current.locales[0]
@@ -242,20 +297,9 @@ fun VodChatReplayPane(
     }
     val scale = settings.chatFontScale
     val inlineContent = rememberInlineContent(emotes.byPrefix.values, flairs.values, scale, settings.animateEmotes)
-    val ctx = LineContext(
-        me = me,
-        flairs = flairs,
-        fontSize = (13.5f * scale).sp,
-        emoteScale = scale,
-        showTime = true,
-        timeFormat = timeFormat,
-        hideFlairs = settings.hideFlairs,
-        animate = settings.animateEmotes,
-        greentext = settings.greentext,
-        formatEmbeds = settings.formatEmbedLinks,
-        tags = remember(settings.taggedUsers) { tagColors(settings.taggedUsers) },
-        spotlights = emptySet(),
-        focused = emptySet(),
+    val ctx = replayLineContext(
+        settings, LocalChatDensity.current, me, flairs, timeFormat,
+        remember(settings.taggedUsers) { tagColors(settings.taggedUsers) },
     )
     val actions = remember(onOpenEmbed, onOpenUrl) {
         LineActions(
@@ -266,7 +310,6 @@ fun VodChatReplayPane(
             onEvent = {},
         )
     }
-    val listState = rememberLazyListState()
     LaunchedEffect(visibleLines.firstOrNull()?.key) {
         if (visibleLines.isNotEmpty() && listState.firstVisibleItemIndex <= 2) listState.scrollToItem(0)
     }
@@ -314,7 +357,7 @@ fun VodChatReplayPane(
                         Text("Retry")
                     }
                 }
-            } else if (state is SliceState.Loaded && visibleLines.isEmpty()) {
+            } else if (current != null && !loading && visibleLines.isEmpty()) {
                 Text(
                     "No archived DGG messages for this moment.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -336,3 +379,28 @@ fun VodChatReplayPane(
         }
     }
 }
+
+internal fun replayLineContext(
+    settings: AppSettings,
+    density: ChatDensity,
+    me: ChatUser?,
+    flairs: Map<String, Flair>,
+    timeFormat: java.text.DateFormat,
+    tags: Map<String, Color>,
+) = LineContext(
+    me = me,
+    flairs = flairs,
+    fontSize = (13.5f * settings.chatFontScale).sp,
+    emoteScale = settings.chatFontScale,
+    showTime = true,
+    timeFormat = timeFormat,
+    hideFlairs = settings.hideFlairs,
+    animate = settings.animateEmotes,
+    greentext = settings.greentext,
+    formatEmbeds = settings.formatEmbedLinks,
+    tags = tags,
+    spotlights = emptySet(),
+    blurTaggedLinks = settings.blurTaggedLinks,
+    inlineLinkPreviews = settings.inlineLinkPreviews,
+    density = density,
+)

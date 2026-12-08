@@ -177,7 +177,9 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     private var linkJob: Job? = null
     private var audioOnlyOnNextLoad = false
     private var webGeneration = 0L
-    private var webMedia: WebMediaState? = null
+    private val _webMedia = MutableStateFlow<WebMediaState?>(null)
+    val webMediaState = _webMedia.asStateFlow()
+    private val webMedia get() = _webMedia.value
     private val _webVod = MutableStateFlow(false)
     val webVod = _webVod.asStateFlow()
 
@@ -640,7 +642,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun onWebMedia(state: WebMediaState?) {
         val previous = webMedia
-        webMedia = state
+        _webMedia.value = state
         val web = _playback.value as? Playback.Web
         _webVod.value = web != null && checkpointFor(web.embed)?.positionMs != null
         if (state != null && (previous?.positionMs?.div(10_000) != state.positionMs?.div(10_000) ||
