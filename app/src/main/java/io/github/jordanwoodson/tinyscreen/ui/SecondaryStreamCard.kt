@@ -51,6 +51,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.jordanwoodson.tinyscreen.TinyscreenApp
+import io.github.jordanwoodson.tinyscreen.player.PlaybackCheckpoint
 import io.github.jordanwoodson.tinyscreen.net.Http
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.web.DGG_ORIGIN
@@ -83,12 +84,13 @@ internal fun Embed.secondSlotUrl(providerMute: Boolean): String? {
  * YouTube video's title), and pauses, resumes or unmutes it when asked. Messages are tagged with
  * [generation] so a page that's being replaced can't report for the new one.
  */
-private fun secondSlotScript(generation: Long) = """
+private fun secondSlotScript(generation: Long, restore: PlaybackCheckpoint?) = """
     (function(){
       var bridge = window.TinyscreenSecond;
       if (!bridge || window.__tinyscreenSecond) return;
       window.__tinyscreenSecond = true;
-      var last = '', current = null, hold = false, forceMute = false;
+      var last = '', current = null, hold = ${restore?.playWhenReady == false}, forceMute = false;
+      var startMs = ${restore?.positionMs ?: -1L};
       function send(data){ bridge.postMessage('$generation|' + data); }
       function media(){ return document.querySelectorAll('video,audio'); }
       function apply(m){
@@ -98,6 +100,10 @@ private fun secondSlotScript(generation: Long) = """
       function report(e){
         if (e && e.target instanceof HTMLMediaElement) { current = e.target; apply(current); }
         if (!current) return;
+        if (e && e.type === 'loadedmetadata' && startMs >= 0 && Number.isFinite(current.duration)) {
+          current.currentTime = startMs / 1000;
+          startMs = -1;
+        }
         var playing = !current.paused && !current.ended;
         var yt = document.getElementById('movie_player');
         var data = yt && typeof yt.getVideoData === 'function' ? yt.getVideoData() : null;
@@ -106,6 +112,7 @@ private fun secondSlotScript(generation: Long) = """
         if (state !== last) { last = state; send('s|' + state); }
       }
       ['play','playing','pause','ended','loadedmetadata','volumechange','timeupdate'].forEach(function(t){ document.addEventListener(t,report,true); });
+      ['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t,function(){ hold = false; },true); });
       window.addEventListener('pagehide',function(){ send('gone'); });
       bridge.onmessage = function(e){
         var m = e.data;
@@ -134,6 +141,7 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
     private var frame: FrameLayout? = null
     private var started = true
     private var loadedUrl: String? = null
+    private var loadedSlot: SecondaryPlayback? = null
     private var generation = 0L
     private var scriptHandle: ScriptHandler? = null
     private var bridged = false
@@ -179,10 +187,11 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Plays [embed] in the slot, or blanks it for null. The same embed again changes nothing. */
-    fun show(embed: Embed?) {
-        val url = embed?.secondSlotUrl(providerMute = !webViewMute && !bridged)
-        if (url == loadedUrl && (url != null || webView == null)) return
+    /** Plays [slot] in the slot, or blanks it for null. The same embed again changes nothing. */
+    fun show(slot: SecondaryPlayback?) {
+        val url = slot?.embed?.secondSlotUrl(providerMute = !webViewMute && !bridged)
+        if (slot == loadedSlot && url == loadedUrl && (url != null || webView == null)) return
+        loadedSlot = slot
         loadedUrl = url
         reportedTitle = null
         frames.clear()
@@ -199,7 +208,7 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
         }
         // Every new stream starts muted, so it doesn't talk over the main one
         appMuted = true
-        resumeOnShow = true
+        resumeOnShow = slot.restore?.playWhenReady ?: true
         load(view(), url)
     }
 
@@ -207,7 +216,7 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
         if (webViewMute) WebViewCompat.setAudioMuted(view, appMuted)
         if (bridged && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             scriptHandle?.remove()
-            scriptHandle = WebViewCompat.addDocumentStartJavaScript(view, secondSlotScript(generation), PLAYER_ORIGINS)
+            scriptHandle = WebViewCompat.addDocumentStartJavaScript(view, secondSlotScript(generation, loadedSlot?.restore), PLAYER_ORIGINS)
         }
         view.loadDataWithBaseURL("$DGG_ORIGIN/bigscreen", iframeHtml(url), "text/html", "utf-8", null)
         publishMute()
@@ -300,7 +309,7 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
             view.onResume()
             if (resumeOnShow) frames.keys.forEach { it.postMessage("play") }
         } else {
-            resumeOnShow = frames.isEmpty() || frames.values.any { it.first }
+            if (frames.isNotEmpty()) resumeOnShow = frames.values.any { it.first }
             frames.keys.forEach { it.postMessage("pause") }
             view.onPause()
         }

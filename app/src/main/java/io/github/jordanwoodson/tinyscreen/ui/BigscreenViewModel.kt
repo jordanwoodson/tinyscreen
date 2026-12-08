@@ -63,10 +63,28 @@ sealed interface Content {
 
 sealed interface Playback {
     data object Idle : Playback
-    data class Resolving(val embed: Embed) : Playback
+    data class Resolving(val embed: Embed, val restore: PlaybackCheckpoint? = null) : Playback
     data class Native(val embed: Embed, val stream: ResolvedStream) : Playback
     data class Web(val embed: Embed, val url: String, val note: String? = null, val generation: Long = 0, val restore: PlaybackCheckpoint? = null) : Playback
     data class Failed(val embed: Embed, val message: String) : Playback
+}
+
+internal fun Playback.pendingCheckpoint(embed: Embed?): PlaybackCheckpoint? = when (this) {
+    is Playback.Resolving -> restore?.takeIf { this.embed == embed }
+    is Playback.Web -> restore?.takeIf { this.embed == embed }
+    else -> null
+}
+
+internal fun Playback.Native.canFallBackToWeb(recovery: Recovery): Boolean =
+    recovery == Recovery.GaveUp && !stream.isLive && embed.webEmbedUrl() != null
+
+data class SecondaryPlayback(val embed: Embed, val restore: PlaybackCheckpoint? = null) {
+    companion object {
+        fun fromMain(embed: Embed, checkpoint: PlaybackCheckpoint?): SecondaryPlayback {
+            val timed = checkpoint?.positionMs?.let { embed.copy(startSeconds = (it.coerceAtLeast(0) / 1000).toInt()) }
+            return SecondaryPlayback(timed ?: embed, checkpoint)
+        }
+    }
 }
 
 /**
@@ -103,8 +121,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     val canGoForward: StateFlow<Boolean> = _canGoForward.asStateFlow()
 
     /** Optional second stream shown in unfolded dual-stream mode. */
-    private val _secondaryEmbed = MutableStateFlow<Embed?>(null)
-    val secondaryEmbed: StateFlow<Embed?> = _secondaryEmbed.asStateFlow()
+    private val _secondaryPlayback = MutableStateFlow<SecondaryPlayback?>(null)
+    val secondaryPlayback: StateFlow<SecondaryPlayback?> = _secondaryPlayback.asStateFlow()
     private val _secondaryTitle = MutableStateFlow<String?>(null)
     /** The second stream's title, when the list it came from (or the main player) knew it. */
     val secondaryTitle: StateFlow<String?> = _secondaryTitle.asStateFlow()
@@ -137,6 +155,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     private val failedAutoEmbeds = MutableStateFlow(emptySet<Embed>())
     private var linkJob: Job? = null
+    private var audioOnlyOnNextLoad = false
     private var webGeneration = 0L
     private var webMedia: WebMediaState? = null
     private val _webVod = MutableStateFlow(false)
@@ -192,7 +211,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         saved.setSavedStateProvider(KEY_RESUME) {
             savePosition()
             val embed = content.value.embed
-            val checkpoint = checkpointFor(embed)
+            val checkpoint = checkpointToLoad(embed)
             if (embed == null || checkpoint?.positionMs == null) Bundle() else Bundle().apply {
                 putString("embed", embed.hash)
                 putLong("position", checkpoint.positionMs)
@@ -214,7 +233,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         viewModelScope.launch {
             player.recovery.collect { state ->
                 if (state == Recovery.GaveUp || state == Recovery.Offline) {
-                    (_playback.value as? Playback.Native)?.let { tryNextLive(it.embed) }
+                    val playing = _playback.value as? Playback.Native ?: return@collect
+                    if (playing.embed == content.value.embed && !tryNextLive(playing.embed) &&
+                        playing.canFallBackToWeb(state) && blockedReason.value == null
+                    ) load(playing.embed, native = false)
                 }
             }
         }
@@ -264,14 +286,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
 
     /** Preserve the active transport state when a retry or player switch replaces the source. */
     private fun load(embed: Embed?, native: Boolean) {
-        val checkpoint = checkpointFor(embed)
+        val transport = checkpointToLoad(embed)
         savePosition()
         if (historyClearedFor != embed) historyClearedFor = null
         resolveJob?.cancel()
-        // Only the first embed to load after a restore; Destiny's cached stream info may come first
-        val restored = if (embed != null) resumeAfterRestore?.takeIf { it.first == embed.hash }?.second else null
-        if (embed != null) resumeAfterRestore = null
-        val transport = checkpoint ?: restored
         val resumeAtMs = transport?.positionMs ?: C.TIME_UNSET
         val playWhenReady = transport?.playWhenReady ?: true
         // A pause while the stream resolves (notification, sleep timer, leaving the app) wins over this
@@ -285,10 +303,11 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         val webRestore = transport ?: embed.startSeconds?.let { PlaybackCheckpoint(it * 1000L, true) }
         if (!native && web != null) {
             player.stop()
+            resumeAfterRestore = null
             _playback.value = Playback.Web(embed, web, generation = ++webGeneration, restore = webRestore)
             return
         }
-        val resolving = Playback.Resolving(embed)
+        val resolving = Playback.Resolving(embed, transport)
         val previousEmbed = (_playback.value as? Playback.Native)?.embed
         if (previousEmbed != null && !previousEmbed.matches(embed.platform, embed.id)) {
             player.stop()
@@ -321,6 +340,11 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                     val source = if (titled.isLive || resumeAtMs == C.TIME_UNSET) titled else titled.copy(startPositionMs = resumeAtMs)
                     // The same embed again (a reload, the app reopened) keeps a quality picked by hand
                     player.play(source, player.playWhenReadyNow(playMark, playWhenReady), key = embed.copy(startSeconds = null).hash)
+                    if (audioOnlyOnNextLoad) {
+                        player.setAudioOnly(true)
+                        audioOnlyOnNextLoad = false
+                    }
+                    resumeAfterRestore = null
                     _playback.value = Playback.Native(embed, stream)
                 }
                 result.isFailure && tryNextLive(embed) -> Unit
@@ -333,6 +357,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                     result.exceptionOrNull()?.let { Log.w(TAG, "native playback failed for ${embed.hash}", it) }
                     player.stop()
                     val note = if (result.isFailure) "Native player couldn't open this stream — using the web player" else null
+                    resumeAfterRestore = null
                     _playback.value = Playback.Web(embed, web, note, ++webGeneration, webRestore)
                 }
                 else -> {
@@ -357,6 +382,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     // --- Actions ---
+
+    fun requestAudioOnly() {
+        if (_playback.value is Playback.Native) player.setAudioOnly(true) else audioOnlyOnNextLoad = true
+    }
 
     fun setEmbed(embed: Embed?, recordHistory: Boolean = true) {
         linkJob?.cancel()
@@ -412,7 +441,7 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                 return
             }
         }
-        _secondaryEmbed.value = embed
+        _secondaryPlayback.value = embed?.let { SecondaryPlayback(it) }
         _secondaryTitle.value = title?.takeIf { embed != null && it.isNotBlank() }
         watchSecondaryBans()
     }
@@ -421,10 +450,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     private fun watchSecondaryBans() {
         if (secondaryBanWatch != null) return
         secondaryBanWatch = viewModelScope.launch {
-            combine(_secondaryEmbed, live.banned) { embed, _ -> embed?.takeIf { secondaryBlockedReason(it) != null } }
+            combine(_secondaryPlayback, live.banned) { slot, _ -> slot?.takeIf { secondaryBlockedReason(it.embed) != null } }
                 .collect { blocked ->
-                    if (blocked != null && _secondaryEmbed.value == blocked) {
-                        _secondaryEmbed.value = null
+                    if (blocked != null && _secondaryPlayback.value == blocked) {
+                        _secondaryPlayback.value = null
                         _secondaryTitle.value = null
                         _message.value = "The 2nd stream was blocked"
                     }
@@ -433,13 +462,13 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     fun swapSecondaryEmbed() {
-        val secondary = _secondaryEmbed.value ?: return
+        val secondary = _secondaryPlayback.value ?: return
         // What the main player shows moves to the slot, unless the slot can't play it or it's blocked
         val primary = content.value.embed?.takeIf { it.canPlayInSecondSlot() && blockedReason.value == null }
         val primaryTitle = primary?.let { (_playback.value as? Playback.Native)?.stream?.title ?: titleFor(it) }
-        _secondaryEmbed.value = primary
+        _secondaryPlayback.value = primary?.let { SecondaryPlayback.fromMain(it, checkpointFor(it)) }
         _secondaryTitle.value = primaryTitle?.takeIf { it.isNotBlank() && it != primary?.displayId }
-        setEmbed(secondary)
+        setEmbed(secondary.embed)
     }
 
     fun addBookmark(note: String = ""): Boolean {
@@ -570,6 +599,11 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         val native = _playback.value !is Playback.Web && settings.value.nativePlayer && embed?.hash !in _forceWeb.value
         load(embed, native)
     }
+
+    // A preference change can replace a resolving player or a WebView still waiting for metadata.
+    private fun checkpointToLoad(embed: Embed?) = checkpointFor(embed)
+        ?: _playback.value.pendingCheckpoint(embed)
+        ?: resumeAfterRestore?.takeIf { it.first == embed?.hash }?.second
 
     private fun checkpointFor(embed: Embed?): PlaybackCheckpoint? = when (val playing = _playback.value) {
         is Playback.Native -> if (playing.embed != embed) null else PlaybackCheckpoint(

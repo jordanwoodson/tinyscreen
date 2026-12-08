@@ -412,7 +412,7 @@ private fun MainScreen(
             activity.shortcutActions.resetReplayCache()
             when (action) {
                 MainActivity.SHORTCUT_CHAT_ONLY -> chatOnly = true
-                MainActivity.SHORTCUT_AUDIO_ONLY -> vm.player.setAudioOnly(true)
+                MainActivity.SHORTCUT_AUDIO_ONLY -> vm.requestAudioOnly()
                 MainActivity.SHORTCUT_HISTORY -> { vm.savePosition(); historyOpen = true }
             }
         }
@@ -435,7 +435,7 @@ private fun MainScreen(
     LaunchedEffect(webEmbed) { webEmbed.mediaState.collect(vm::onWebMedia) }
     // The 2nd slot's player also lives outside composition (see SecondaryStreamHolder)
     val secondStream: SecondaryStreamHolder = viewModel()
-    LaunchedEffect(secondStream) { vm.secondaryEmbed.collect(secondStream::show) }
+    LaunchedEffect(secondStream) { vm.secondaryPlayback.collect(secondStream::show) }
     LaunchedEffect(inPip) { if (inPip) drawer.snapTo(DrawerValue.Closed) }
 
     BackHandler(enabled = !overlayOpen && drawer.isOpen) { scope.launch { drawer.close() } }
@@ -622,7 +622,7 @@ private fun MainScreen(
                 val vods by vm.vods.collectAsState()
                 val videos by vm.videos.collectAsState()
                 val content by vm.content.collectAsState()
-                val secondary by vm.secondaryEmbed.collectAsState()
+                val secondary by vm.secondaryPlayback.collectAsState()
                 // Cinema Mode is the profile's own details pane switch, so the presets sheet always agrees
                 val cinema = unfoldedUi.cinema
                 val items = buildList {
@@ -702,7 +702,7 @@ private fun MainScreen(
                                 secondary?.let { second ->
                                     val secondTitle by vm.secondaryTitle.collectAsState()
                                     SecondaryStreamPane(
-                                        embed = second,
+                                        embed = second.embed,
                                         holder = viewModel(),
                                         title = secondTitle,
                                         onSwap = vm::swapSecondaryEmbed,
