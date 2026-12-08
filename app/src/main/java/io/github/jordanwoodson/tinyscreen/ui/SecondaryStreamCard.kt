@@ -44,6 +44,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -159,6 +161,23 @@ class SecondaryStreamHolder(app: Application) : AndroidViewModel(app) {
 
     private val webViewMute get() = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
     private val visible get() = frame != null && started
+
+    init {
+        // The sleep timer ran out: the 2nd stream stops too, and doesn't start again when its pane next shows
+        viewModelScope.launch {
+            graph.player.stopAllPlayback.collect {
+                resumeOnShow = false
+                if (bridged) {
+                    frames.keys.forEach { it.postMessage("pause") }
+                } else {
+                    // No way to reach the player frames: silence the slot instead
+                    appMuted = true
+                    webView?.let { if (webViewMute) WebViewCompat.setAudioMuted(it, true) }
+                    publishMute()
+                }
+            }
+        }
+    }
 
     /** Plays [embed] in the slot, or blanks it for null. The same embed again changes nothing. */
     fun show(embed: Embed?) {
