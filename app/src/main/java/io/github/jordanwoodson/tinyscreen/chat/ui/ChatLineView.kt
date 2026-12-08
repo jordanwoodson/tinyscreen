@@ -86,6 +86,7 @@ import io.github.jordanwoodson.tinyscreen.chat.PaidEvent
 import io.github.jordanwoodson.tinyscreen.chat.Segment
 import io.github.jordanwoodson.tinyscreen.settings.ChatDensity
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.ui.theme.accentOn
 import io.github.jordanwoodson.tinyscreen.ui.theme.ChatPalette
 import io.github.jordanwoodson.tinyscreen.ui.theme.DarkChatPalette
 import io.github.jordanwoodson.tinyscreen.ui.theme.LocalChatPalette
@@ -595,7 +596,8 @@ fun EventCard(
     onPlayTts: ((String) -> Unit)? = null,
 ) {
     val palette = LocalChatPalette.current
-    val color = eventColor(event, palette)
+    // The tier colour, darkened or lightened until it reads against the card header
+    val color = accentOn(eventColor(event, palette), MaterialTheme.colorScheme.surfaceContainer)
     Column(
         Modifier
             .fillMaxWidth()
