@@ -317,7 +317,8 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
                     // The media notification's title, when the platform didn't give one
                     val titled = if (stream.title != null) stream else stream.copy(title = titleFor(embed))
                     val source = if (titled.isLive || resumeAtMs == C.TIME_UNSET) titled else titled.copy(startPositionMs = resumeAtMs)
-                    player.play(source, playWhenReady)
+                    // The same embed again (a reload, the app reopened) keeps a quality picked by hand
+                    player.play(source, playWhenReady, key = embed.copy(startSeconds = null).hash)
                     _playback.value = Playback.Native(embed, stream)
                 }
                 result.isFailure && tryNextLive(embed) -> Unit

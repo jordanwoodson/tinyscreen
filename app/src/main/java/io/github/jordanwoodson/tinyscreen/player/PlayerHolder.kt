@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 enum class StreamKind { Hls, Dash, Progressive }
 
@@ -80,7 +81,29 @@ data class ResolvedStream(
     val upgrade: (suspend () -> ResolvedStream?)? = null,
 )
 
-data class QualityOption(val label: String, val height: Int, val bitrate: Int, val group: TrackGroup, val trackIndex: Int)
+data class QualityOption(
+    val label: String,
+    val height: Int,
+    val bitrate: Int,
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val frameRate: Float = 0f,
+)
+
+/**
+ * The rendition in [options] nearest to [picked], a rendition picked by hand from another master
+ * (after a token refresh, a Twitch preroll ending or the same stream opening again): the closest
+ * height, the lower one on a tie, then the closest frame rate, then the highest bitrate.
+ */
+internal fun nearestQuality(options: List<QualityOption>, picked: QualityOption): QualityOption? {
+    if (picked.height <= 0) return options.minByOrNull { abs(it.bitrate.toLong() - picked.bitrate) }
+    return options.filter { it.height > 0 }.minWithOrNull(
+        compareBy<QualityOption> { abs(it.height - picked.height) }
+            .thenBy { it.height }
+            .thenBy { abs(it.frameRate - picked.frameRate) }
+            .thenByDescending { it.bitrate },
+    )
+}
 
 /** What automatic recovery is doing about the current playback error. */
 enum class Recovery {
@@ -215,6 +238,9 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
     private var defaultQuality = Quality.AUTO
     private var qualityPickedByHand = false
 
+    /** Identifies what [current] plays (an embed), so opening the same one again keeps its quality pick. */
+    private var currentKey: String? = null
+
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private val _audioBoostDb = MutableStateFlow(0)
     /** Adjustable loudness boost in dB (0 = off, up to +12 dB) for quiet streams and embeds. */
@@ -280,7 +306,9 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         })
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
-                _qualities.value = videoQualities(tracks)
+                val options = videoQualities(tracks)
+                _qualities.value = options
+                reapplyHandPick(tracks, options)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -342,8 +370,14 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         return if (adFilter != null && holdBack != null) ChainedRewriter(listOf(adFilter, holdBack)) else adFilter ?: holdBack
     }
 
-    /** [keepQuality] keeps a hand-picked quality, for refreshes of the same stream. */
-    fun play(stream: ResolvedStream, playWhenReady: Boolean = true, keepQuality: Boolean = false) {
+    /**
+     * [keepQuality] keeps a hand-picked quality, for refreshes of the same stream. [key] names what
+     * plays (an embed): playing the same key again, after a reload or the app reopening, counts as a
+     * refresh too.
+     */
+    fun play(stream: ResolvedStream, playWhenReady: Boolean = true, keepQuality: Boolean = false, key: String? = null) {
+        val keep = keepQuality || (key != null && key == currentKey && _current.value != null)
+        if (key != null || !keepQuality) currentKey = key
         retryJob?.cancel()
         upgradeJob?.cancel()
         retries = 0
@@ -353,7 +387,10 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         activeRewriterRef = rewriterRef
         AdBreakMonitor.claim(adFilterFor(stream))
         _current.value = stream
-        if (!keepQuality) {
+        if (keep) {
+            // The new master's renditions are other objects: aim at the pick until it's matched again
+            _selectedQuality.value?.let(::capNear)
+        } else {
             qualityPickedByHand = false
             _selectedQuality.value = null
             applyQuality(defaultQuality)
@@ -380,8 +417,8 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             null
         } ?: return
         if (_current.value !== stream) return
-        // Preferences carry over; a rendition picked by hand belongs to the old master
-        play(better.copy(title = better.title ?: stream.title), player.playWhenReady, keepQuality = _selectedQuality.value == null)
+        // A rendition picked by hand is matched again in the better master (reapplyHandPick)
+        play(better.copy(title = better.title ?: stream.title), player.playWhenReady, keepQuality = true)
     }
 
     fun stop() {
@@ -392,6 +429,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         player.stop()
         player.clearMediaItems()
         _current.value = null
+        currentKey = null
         activeRewriterRef = null
     }
 
@@ -563,7 +601,7 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             for (i in 0 until group.length) {
                 if (!group.isTrackSupported(i)) continue
                 val f = group.getTrackFormat(i)
-                options += QualityOption(qualityLabel(f), f.height, f.bitrate, group.mediaTrackGroup, i) to f.sampleMimeType
+                options += QualityOption(qualityLabel(f), f.height, f.bitrate, group.mediaTrackGroup, i, f.frameRate.coerceAtLeast(0f)) to f.sampleMimeType
             }
         }
         // YouTube lists VP9 1440p and 2160p beside H.264: one entry per resolution in the codec that
@@ -600,17 +638,47 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         qualityPickedByHand = true
         if (option == null) {
             applyQuality(Quality.AUTO)
+            _selectedQuality.value = null
         } else {
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
-                .addOverride(TrackSelectionOverride(option.group, option.trackIndex))
-                .build()
-            _audioOnly.value = false
+            overrideVideo(option)
         }
-        _selectedQuality.value = option
         val pick = if (option == null) Quality.AUTO else option.height.takeIf { it > 0 }?.toString()
         if (pick != null) _qualityPicks.tryEmit(pick)
+    }
+
+    private fun overrideVideo(option: QualityOption) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .addOverride(TrackSelectionOverride(option.group, option.trackIndex))
+            .build()
+        _audioOnly.value = false
+        _selectedQuality.value = option
+    }
+
+    /**
+     * Caps video at [picked]'s size, best within it, so a new master's first rendition is already
+     * close to the pick; the override (which the cap doesn't limit) follows once its tracks are known.
+     */
+    private fun capNear(picked: QualityOption) {
+        if (picked.height <= 0) return
+        val maxSide = picked.height * 16 / 9 + 2
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(maxSide, maxSide)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .setForceHighestSupportedBitrate(true)
+            .build()
+    }
+
+    /**
+     * A rendition picked by hand names a track of the master it came from, which a refresh or an
+     * upgrade replaces: pick the nearest rendition of the new one, so the chip, the menu and what
+     * plays agree. Auto and the other preferences don't name a track and carry over by themselves.
+     */
+    private fun reapplyHandPick(tracks: Tracks, options: List<QualityOption>) {
+        val picked = _selectedQuality.value ?: return
+        if (options.isEmpty() || tracks.groups.any { it.mediaTrackGroup == picked.group }) return
+        nearestQuality(options, picked)?.let(::overrideVideo)
     }
 
     /** The [Quality] new streams start at, from the Wi-Fi or mobile setting. */
