@@ -103,6 +103,11 @@ App changes pushed to `main` build a signed APK and publish it as a GitHub relea
 3. **Add app** → `https://github.com/jordanwoodson/tinyscreen` → Add. Obtainium picks up the
    `tinyscreen-v1.0.N.apk` asset from the latest release and offers updates from then on.
 
+To add all six apps at once (Background Check, Cana, RuLens, Splitstream, Tinyscreen and Zuku),
+import [`obtainium-pixel-11-pro-fold.json`](obtainium-pixel-11-pro-fold.json) with
+**Import/Export → Obtainium import**. It holds no token: RuLens, Splitstream and Zuku are private, so
+the token needs those repositories. Zuku replaces Shizuku, so uninstall Shizuku first.
+
 ## Opening links on Android
 
 From a video, choose **Share → Tinyscreen** to play it. This also works when a browser or platform app
