@@ -482,12 +482,18 @@ private fun MainScreen(
         }
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val topIsVideo = !overlayOpen && !inPip && !fullscreen && !chatOnly && !drawer.isOpen
+    val lightStatusBar = !isDark && !topIsVideo && !fullscreen && !inPip
+
     if (layoutSheetOpen && !inPip) {
         UiLayoutSheet(
             settings = settings,
             activeMode = if (shape.large) UiMode.Unfolded else UiMode.Normal,
             onChange = { graph.settings.launchUpdate(graph.scope, it) },
             onDismiss = { layoutSheetOpen = false },
+            // The sheet is narrower than the unfolded screen, so the status bar stays over the app's own band
+            lightStatusBar = if (shape.large) lightStatusBar else null,
         )
     }
 
@@ -585,9 +591,6 @@ private fun MainScreen(
         onLogout = onLogout,
     )
 
-    val isDark = LocalIsDarkTheme.current
-    val topIsVideo = !overlayOpen && !inPip && !fullscreen && !chatOnly && !drawer.isOpen
-    val lightStatusBar = !isDark && !topIsVideo && !fullscreen && !inPip
     val lightNavBar = !isDark && !fullscreen && !inPip
     SideEffect {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -1010,6 +1013,7 @@ private fun StreamControlsFor(
     StreamControls(
         content = content,
         resolvedTitle = (playback as? Playback.Native)?.stream?.title,
+        resolvedSubtitle = (playback as? Playback.Native)?.stream?.subtitle,
         usingWebPlayer = playback is Playback.Web,
         momentUrl = if (isVod) vm::momentUrl else null,
         canTogglePlayer = content.embed?.let { graph.resolvers.supports(it) && it.webEmbedUrl() != null } == true,

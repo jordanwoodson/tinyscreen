@@ -44,6 +44,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -61,11 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,15 +100,24 @@ fun UiLayoutSheet(
     activeMode: UiMode,
     onChange: ((AppSettings) -> AppSettings) -> Unit,
     onDismiss: () -> Unit,
+    /** Status bar icons for what lies under the bar beside the sheet; null lets the sheet choose. */
+    lightStatusBar: Boolean? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editingMode by rememberSaveable(activeMode) { mutableStateOf(activeMode) }
     var savingMode by remember { mutableStateOf<UiMode?>(null) }
+    val surface = MaterialTheme.colorScheme.surface
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = surface,
+        properties = lightStatusBar?.let {
+            ModalBottomSheetProperties(
+                isAppearanceLightStatusBars = it,
+                isAppearanceLightNavigationBars = surface.luminance() > 0.5f,
+            )
+        } ?: ModalBottomSheetDefaults.properties,
     ) {
         Column(
             Modifier
@@ -150,7 +163,6 @@ fun UiLayoutSheet(
                     onApplyCustom = { custom -> onChange { it.applyCustomNormalUiPreset(custom) } },
                     onDeleteCustom = { id -> onChange { it.withoutCustomNormalUiPreset(id) } },
                     onSaveCurrent = { savingMode = UiMode.Normal },
-                    horizontalScroll = true,
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NormalLayoutEditorRows(
@@ -165,7 +177,6 @@ fun UiLayoutSheet(
                     onApplyCustom = { custom -> onChange { it.applyCustomUnfoldedUiPreset(custom) } },
                     onDeleteCustom = { id -> onChange { it.withoutCustomUnfoldedUiPreset(id) } },
                     onSaveCurrent = { savingMode = UiMode.Unfolded },
-                    horizontalScroll = true,
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 UnfoldedLayoutEditorRows(
@@ -434,27 +445,34 @@ private fun UiPresetCard(
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        preview()
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        // The check sits on the preview's corner so the name keeps the card's whole width
+        Box {
+            preview()
             if (selected) {
                 Icon(
                     Icons.Filled.Check,
                     null,
-                    tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(13.dp),
+                    tint = scheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .size(14.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(scheme.primary)
+                        .padding(2.dp),
                 )
-                Spacer(Modifier.width(3.dp))
             }
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

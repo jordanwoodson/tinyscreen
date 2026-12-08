@@ -187,6 +187,7 @@ fun formatViewers(n: Int) = "${viewersFormat.format(n)} Viewers"
 fun StreamControls(
     content: Content,
     resolvedTitle: String?,
+    resolvedSubtitle: String?,
     usingWebPlayer: Boolean,
     canTogglePlayer: Boolean,
     momentUrl: (() -> String?)?,
@@ -367,7 +368,7 @@ fun StreamControls(
                     if (meta?.live == true && meta.viewers != null) Badge(formatViewers(meta.viewers), BadgeTone.Neutral)
                     if (meta?.live == true) Times.parse(meta.createdDate)?.let { UptimeBadge(it) }
                     Badge(content.embed.platformName, BadgeTone.Primary, platformIcon(content.embed.platform))
-                    Badge(meta?.displayName ?: content.embed.displayId, BadgeTone.Neutral)
+                    embedOwnerLabel(content.embed, meta?.displayName, resolvedSubtitle)?.let { Badge(it, BadgeTone.Neutral) }
                 }
                 is Content.Host -> {
                     val h = content.hosting
@@ -997,4 +998,22 @@ fun fromNow(instant: Instant?): String {
 @Composable
 fun FillBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+}
+
+/**
+ * Who is behind the embed, for the badge after its platform: the channel's name from the live list, the
+ * uploader the player found, or the channel in the link. Null for a video nothing has named yet, whose
+ * id would mean nothing to a reader.
+ */
+internal fun embedOwnerLabel(embed: Embed, listedName: String?, resolvedSubtitle: String?): String? {
+    listedName?.takeIf { it.isNotBlank() }?.let { return it }
+    // Resolvers describe a stream as "<channel or uploader> · <platform>"
+    resolvedSubtitle?.takeIf { " · " in it }?.substringBefore(" · ")
+        ?.takeIf { it.isNotBlank() && it != embed.platformName }
+        ?.let { return it }
+    return when (embed.platform) {
+        "twitch", "kick", "kick-vod", "angelthump", "linkers" -> embed.displayId
+        "kick-clip", "facebook" -> embed.id.substringBefore('/')
+        else -> null
+    }
 }

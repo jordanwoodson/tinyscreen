@@ -170,3 +170,11 @@
   changed: start-light_unfolded.png
   changed: start_unfolded.png
 
+2026-12-08T05:09Z  Claude Code (945d50d)
+  why: Preset cards wrap instead of scrolling, with the check on the preview so names fit; a video embed no longer shows its raw id
+  changed: blocked_unfolded.png
+  changed: settings-look-light_phone.png
+  changed: settings-look-light_unfolded.png
+  changed: settings-look_phone.png
+  changed: settings-look_unfolded.png
+
