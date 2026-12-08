@@ -162,6 +162,10 @@ class MainActivity : ComponentActivity(), HostActions {
             graph.settings.settings.collect { updatePipParams() }
         }
         lifecycleScope.launch {
+            // Audio-only has no picture to show, so Home shouldn't open a picture-in-picture window
+            graph.player.audioOnly.collect { updatePipParams() }
+        }
+        lifecycleScope.launch {
             webEmbed.playing.collect { onPlayingChanged() }
         }
         lifecycleScope.launch {
@@ -417,7 +421,7 @@ class MainActivity : ComponentActivity(), HostActions {
         val settings = graph.settings.settings.value
         return PictureInPictureParams.Builder()
             .setAspectRatio(ratio)
-            .setAutoEnterEnabled(settings.autoPip && (player.wantsToPlay() || webEmbed.playing.value))
+            .setAutoEnterEnabled(settings.autoPip && ((player.wantsToPlay() && !graph.player.audioOnly.value) || webEmbed.playing.value))
             .setSeamlessResizeEnabled(false)
             .apply { videoBounds?.let { setSourceRectHint(it) } }
             .build()

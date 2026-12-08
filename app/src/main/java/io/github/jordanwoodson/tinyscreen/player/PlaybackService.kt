@@ -28,7 +28,7 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) },
         )
-        session = MediaSession.Builder(this, graph.player.player)
+        session = MediaSession.Builder(this, graph.player.sessionPlayer)
             .setSessionActivity(launch)
             .build()
     }

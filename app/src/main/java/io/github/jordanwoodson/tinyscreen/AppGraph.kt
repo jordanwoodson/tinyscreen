@@ -84,6 +84,10 @@ class AppGraph(val app: Application) {
         scope.launch {
             settings.settings.map { it.playerControls.audioBoostDb }.distinctUntilChanged().collect { p.setAudioBoostDb(it) }
         }
+        scope.launch {
+            settings.settings.map { it.playerControls.sanitized().seekStepSeconds }.distinctUntilChanged()
+                .collect { p.sessionPlayer.seekStepMs = it * 1_000L }
+        }
         // Streams start at the Wi-Fi or mobile quality; with "Remember my choice", a pick from the
         // player menu becomes the new default for the network it was made on.
         scope.launch {

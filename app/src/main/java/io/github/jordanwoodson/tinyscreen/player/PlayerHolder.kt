@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -209,6 +210,12 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .build()
+
+    /**
+     * The player the media session controls: its seek back and forward (notification, headset,
+     * Bluetooth, Android Auto) use the player controls' seek step instead of ExoPlayer's fixed 10 s.
+     */
+    val sessionPlayer = SeekStepPlayer(player)
 
     val languages = LanguageTracks(appContext, player)
 
@@ -825,5 +832,50 @@ class PlayerHolder(context: Context, private val scope: CoroutineScope, private 
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+    }
+}
+
+/**
+ * Seeks back and forward by [seekStepMs] and advertises that step to media controllers. ExoPlayer's
+ * own increments are fixed when it is built.
+ */
+@OptIn(UnstableApi::class)
+class SeekStepPlayer(player: Player) : ForwardingPlayer(player) {
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
+
+    var seekStepMs: Long = 10_000L
+        set(value) {
+            val step = value.coerceAtLeast(1_000L)
+            if (field == step) return
+            field = step
+            listeners.forEach {
+                it.onSeekBackIncrementChanged(step)
+                it.onSeekForwardIncrementChanged(step)
+            }
+        }
+
+    override fun addListener(listener: Player.Listener) {
+        super.addListener(listener)
+        listeners += listener
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        super.removeListener(listener)
+        listeners -= listener
+    }
+
+    override fun getSeekBackIncrement(): Long = seekStepMs
+
+    override fun getSeekForwardIncrement(): Long = seekStepMs
+
+    override fun seekBack() = seekByStep(-seekStepMs)
+
+    override fun seekForward() = seekByStep(seekStepMs)
+
+    private fun seekByStep(offsetMs: Long) {
+        var target = currentPosition + offsetMs
+        val duration = duration
+        if (duration != C.TIME_UNSET) target = target.coerceAtMost(duration)
+        seekTo(target.coerceAtLeast(0L))
     }
 }
