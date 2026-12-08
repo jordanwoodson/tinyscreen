@@ -9,6 +9,8 @@ import io.github.jordanwoodson.tinyscreen.player.StreamKind
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -18,9 +20,13 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 
 /**
  * `#youtube/VIDEO_ID` — InnerTube app clients that still hand out playable streams without a PO
@@ -29,7 +35,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * the bigscreen falls back to the web embed, as it does for members-only, age-restricted and kids
  * videos. TV clients would need YouTube's player JavaScript, so they aren't in the chain.
  */
-class YouTubeResolver : StreamResolver {
+class YouTubeResolver(private val calls: Call.Factory = Http.client) : StreamResolver {
     override val platforms = setOf("youtube")
 
     @Volatile private var visitorData: String? = null
@@ -51,6 +57,7 @@ class YouTubeResolver : StreamResolver {
         var vd = visitorData ?: fetchVisitorData().also { visitorData = it }
         var firstError: Exception? = null
         for (client in CLIENTS) {
+            ensureActive()
             try {
                 return@withContext resolveWith(client, embed, vd)
             } catch (e: CancellationException) {
@@ -65,7 +72,7 @@ class YouTubeResolver : StreamResolver {
         throw firstError ?: IllegalStateException("YouTube didn't answer")
     }
 
-    private fun resolveWith(client: Client, embed: Embed, vd: String?): ResolvedStream {
+    private suspend fun resolveWith(client: Client, embed: Embed, vd: String?): ResolvedStream {
         val body = buildJsonObject {
             put("context", context(client, vd))
             put("videoId", embed.id)
@@ -137,12 +144,16 @@ class YouTubeResolver : StreamResolver {
         }
     }
 
-    private fun fetchVisitorData(): String? = runCatching {
+    private suspend fun fetchVisitorData(): String? = try {
         val body = buildJsonObject { put("context", context(VISIONOS, null)) }
         Http.json.parseToJsonElement(post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", body, VISIONOS, null))["responseContext"]["visitorData"].string
-    }.getOrNull()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
 
-    private fun post(url: String, body: JsonObject, client: Client, vd: String?): String {
+    private suspend fun post(url: String, body: JsonObject, client: Client, vd: String?): String {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", client.userAgent)
@@ -156,9 +167,23 @@ class YouTubeResolver : StreamResolver {
             }
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        Http.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw HttpException(resp.code, url)
-            return resp.body!!.string()
+        return suspendCancellableCoroutine { continuation ->
+            val call = calls.newCall(req)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw HttpException(it.code, url)
+                            it.body!!.string()
+                        }
+                    })
+                }
+            })
         }
     }
 
