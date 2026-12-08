@@ -105,6 +105,10 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
     /** Optional second stream shown in unfolded dual-stream mode. */
     private val _secondaryEmbed = MutableStateFlow<Embed?>(null)
     val secondaryEmbed: StateFlow<Embed?> = _secondaryEmbed.asStateFlow()
+    private val _secondaryTitle = MutableStateFlow<String?>(null)
+    /** The second stream's title, when the list it came from (or the main player) knew it. */
+    val secondaryTitle: StateFlow<String?> = _secondaryTitle.asStateFlow()
+    private var secondaryBanWatch: Job? = null
 
     /** SponsorBlock segments for the active YouTube VOD and the latest auto-skip (for Undo). */
     data class SkippedSponsor(val segment: SponsorSegment, val fromMs: Long)
@@ -387,14 +391,51 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         _canGoForward.value = forwardStack.isNotEmpty()
     }
 
-    fun setSecondaryEmbed(embed: Embed?) {
+    private fun secondaryBlockedReason(embed: Embed): String? =
+        live.bannedReason(embed.platform, embed.displayId) ?: live.bannedReason(embed.platform, embed.id)
+
+    /**
+     * Puts [embed] in the 2nd slot (null closes it). Something the slot can't play, or that bigscreen
+     * blocks, leaves the slot as it was and says why.
+     */
+    fun setSecondaryEmbed(embed: Embed?, title: String? = null) {
+        if (embed != null) {
+            if (!embed.canPlayInSecondSlot()) {
+                _message.value = "Can't play ${embed.platformName} in the 2nd slot"
+                return
+            }
+            if (secondaryBlockedReason(embed) != null) {
+                _message.value = "This content is blocked"
+                return
+            }
+        }
         _secondaryEmbed.value = embed
+        _secondaryTitle.value = title?.takeIf { embed != null && it.isNotBlank() }
+        watchSecondaryBans()
+    }
+
+    /** Closes the 2nd slot when what it plays gets blocked, as the main player stops for a blocked embed. */
+    private fun watchSecondaryBans() {
+        if (secondaryBanWatch != null) return
+        secondaryBanWatch = viewModelScope.launch {
+            combine(_secondaryEmbed, live.banned) { embed, _ -> embed?.takeIf { secondaryBlockedReason(it) != null } }
+                .collect { blocked ->
+                    if (blocked != null && _secondaryEmbed.value == blocked) {
+                        _secondaryEmbed.value = null
+                        _secondaryTitle.value = null
+                        _message.value = "The 2nd stream was blocked"
+                    }
+                }
+        }
     }
 
     fun swapSecondaryEmbed() {
         val secondary = _secondaryEmbed.value ?: return
-        val primary = content.value.embed
+        // What the main player shows moves to the slot, unless the slot can't play it or it's blocked
+        val primary = content.value.embed?.takeIf { it.canPlayInSecondSlot() && blockedReason.value == null }
+        val primaryTitle = primary?.let { (_playback.value as? Playback.Native)?.stream?.title ?: titleFor(it) }
         _secondaryEmbed.value = primary
+        _secondaryTitle.value = primaryTitle?.takeIf { it.isNotBlank() && it != primary?.displayId }
         setEmbed(secondary)
     }
 

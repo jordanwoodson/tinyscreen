@@ -433,6 +433,9 @@ private fun MainScreen(
     val web = playback as? Playback.Web
     LaunchedEffect(web) { webEmbed.show(web?.url, web?.generation ?: -1L, web?.restore) }
     LaunchedEffect(webEmbed) { webEmbed.mediaState.collect(vm::onWebMedia) }
+    // The 2nd slot's player also lives outside composition (see SecondaryStreamHolder)
+    val secondStream: SecondaryStreamHolder = viewModel()
+    LaunchedEffect(secondStream) { vm.secondaryEmbed.collect(secondStream::show) }
     LaunchedEffect(inPip) { if (inPip) drawer.snapTo(DrawerValue.Closed) }
 
     BackHandler(enabled = !overlayOpen && drawer.isOpen) { scope.launch { drawer.close() } }
@@ -697,8 +700,11 @@ private fun MainScreen(
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 secondary?.let { second ->
+                                    val secondTitle by vm.secondaryTitle.collectAsState()
                                     SecondaryStreamPane(
                                         embed = second,
+                                        holder = viewModel(),
+                                        title = secondTitle,
                                         onSwap = vm::swapSecondaryEmbed,
                                         onClose = { vm.setSecondaryEmbed(null) },
                                         onOpenUrl = openUrl,
@@ -713,7 +719,7 @@ private fun MainScreen(
                                         current = content.embed,
                                         onSelect = openEmbed,
                                         onOpenLink = { vm.openLink(it) },
-                                        onSecondary = { vm.setSecondaryEmbed(it) },
+                                        onSecondary = vm::setSecondaryEmbed,
                                         modifier = Modifier.weight(1f).fillMaxWidth(),
                                     )
                                 }
@@ -1014,8 +1020,8 @@ private fun StreamControlsFor(
         onGoBack = vm::goBackEmbed,
         onGoForward = vm::goForwardEmbed,
         onBookmark = onBookmark.takeIf { isVod },
-        onWatchSecondary = content.embed?.takeIf { allowSecondary && it.webEmbedUrl() != null }?.let { embed ->
-            { vm.setSecondaryEmbed(embed) }
+        onWatchSecondary = content.embed?.takeIf { allowSecondary && it.canPlayInSecondSlot() }?.let { embed ->
+            { vm.setSecondaryEmbed(embed, (playback as? Playback.Native)?.stream?.title) }
         },
         buttonsBelowTitle = buttonsBelowTitle,
         collapsible = collapsible,

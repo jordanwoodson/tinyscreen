@@ -555,8 +555,11 @@ fun BrowsePane(
     onSelect: (Embed) -> Unit,
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** Long-press on an item when unfolded opens it in the secondary dual-stream slot. */
-    onSecondary: ((Embed) -> Unit)? = null,
+    /**
+     * Long-press on an item when unfolded opens it in the secondary dual-stream slot, with its title
+     * when the list has one. Offered only for what the slot can play.
+     */
+    onSecondary: ((Embed, String?) -> Unit)? = null,
     recentVods: List<RecentVod> = emptyList(),
     bookmarks: List<VodBookmark> = emptyList(),
     onResumeVod: ((RecentVod) -> Unit)? = null,
@@ -640,7 +643,9 @@ fun BrowsePane(
                         watching = e.count,
                         selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true,
                         onClick = { onSelect(e.embed) },
-                        onLongClick = onSecondary?.let { openSecond -> { openSecond(e.embed) } },
+                        onLongClick = onSecondary?.takeIf { e.embed.canPlayInSecondSlot() }?.let { openSecond ->
+                            { openSecond(e.embed, e.metadata?.title?.takeIf { it.isNotBlank() }) }
+                        },
                     )
                 }
             }
@@ -660,7 +665,7 @@ fun BrowsePane(
                         platform = vod.platform,
                         titleLines = 2,
                         onClick = { vod.embedUrl?.let(onOpenLink) },
-                        onLongClick = if (onSecondary != null && parsedEmbed != null) ({ onSecondary(parsedEmbed) }) else null,
+                        onLongClick = if (onSecondary != null && parsedEmbed?.canPlayInSecondSlot() == true) ({ onSecondary(parsedEmbed, vod.title) }) else null,
                     )
                 }
             }
@@ -677,7 +682,7 @@ fun BrowsePane(
                         selected = video.id != null && current?.matches(video.platform ?: "youtube", video.id) == true,
                         titleLines = 2,
                         onClick = { video.embedUrl?.let(onOpenLink) },
-                        onLongClick = if (onSecondary != null && parsedEmbed != null) ({ onSecondary(parsedEmbed) }) else null,
+                        onLongClick = if (onSecondary != null && parsedEmbed?.canPlayInSecondSlot() == true) ({ onSecondary(parsedEmbed, video.title) }) else null,
                     )
                 }
             }
