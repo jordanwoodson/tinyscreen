@@ -7,6 +7,8 @@ import io.github.jordanwoodson.tinyscreen.stream.resolvers.KickVodResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,9 +19,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Request
 import okhttp3.Response
@@ -32,9 +33,13 @@ import kotlin.random.Random
  * hosting, the top-embeds list, banned embeds, past streams and uploads. The last value of each
  * message type is cached so the UI has data before the socket connects.
  */
-class LiveRepository(context: Context, private val scope: CoroutineScope) {
+class LiveRepository(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val sockets: WebSocket.Factory = Http.client,
+) {
     private val appContext = context.applicationContext
-    private val prefs = context.getSharedPreferences("live_cache", Context.MODE_PRIVATE)
+    private val prefs by lazy { appContext.getSharedPreferences("live_cache", Context.MODE_PRIVATE) }
     private val json = Http.json
 
     private val _streamInfo = MutableStateFlow(StreamInfo())
@@ -66,16 +71,19 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
     private var socket: WebSocket? = null
+    private var messageJob: Job? = null
     private var reconnectJob: Job? = null
     private var attempts = 0
     private var canReportWatching = false
     private var watching: Embed? = null
     private var started = false
 
-    init {
-        if (prefs.getString("cacheVersion", null) == CACHE_VERSION) {
+    private val cacheLoaded = scope.launch(Dispatchers.IO) {
+        val snapshot = prefs.all
+        if (snapshot["cacheVersion"] == CACHE_VERSION) {
             listOf(T_STREAM_INFO, T_HOSTING, T_EMBEDS, T_BANNED, T_VODS, T_VIDEOS).forEach { type ->
-                prefs.getString(type, null)?.let { raw -> runCatching { apply(type, json.parseToJsonElement(raw)) } }
+                val raw = snapshot[type] as? String ?: return@forEach
+                runCatching { decode(type, json.parseToJsonElement(raw))?.let(::commit) }
             }
         } else {
             prefs.edit().clear().putString("cacheVersion", CACHE_VERSION).apply()
@@ -92,6 +100,8 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
         started = false
         reconnectJob?.cancel()
         reconnectJob = null
+        messageJob?.cancel()
+        messageJob = null
         socket?.close(1000, null)
         socket = null
         _connected.value = false
@@ -124,7 +134,8 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             .header("Origin", "https://www.destiny.gg")
             .header("User-Agent", Http.MOBILE_UA)
             .build()
-        socket = Http.client.newWebSocket(request, object : WebSocketListener() {
+        val messages = Channel<String>(Channel.BUFFERED)
+        val connection = sockets.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 scope.launch {
                     if (socket !== webSocket) return@launch
@@ -134,21 +145,24 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                scope.launch {
-                    if (socket !== webSocket) return@launch
-                    handle(webSocket, text)
-                }
+                messages.trySendBlocking(text)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                scope.launch { onDisconnect(webSocket) }
+                messages.close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "live socket failed: ${t.message}")
-                scope.launch { onDisconnect(webSocket) }
+                messages.close()
             }
         })
+        socket = connection
+        messageJob = scope.launch {
+            cacheLoaded.join()
+            for (text in messages) handle(connection, text)
+            onDisconnect(connection)
+        }.also { job -> job.invokeOnCompletion { messages.cancel() } }
     }
 
     private fun onDisconnect(webSocket: WebSocket) {
@@ -167,11 +181,13 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
 
     private suspend fun handle(webSocket: WebSocket, text: String) {
         val parsed = withContext(Dispatchers.Default) {
-            val message = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@withContext null
-            val type = message["type"]?.jsonPrimitive?.content ?: return@withContext null
-            if (type == "me") return@withContext ParsedLive.Me
-            val data = message["data"] ?: return@withContext null
-            decode(type, data)?.let { ParsedLive.Data(type, data.toString(), it) }
+            runCatching {
+                val message = json.parseToJsonElement(text) as? JsonObject ?: return@runCatching null
+                val type = (message["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@runCatching null
+                if (type == "me") return@runCatching ParsedLive.Me
+                val data = message["data"] ?: return@runCatching null
+                decode(type, data)?.let { ParsedLive.Data(type, data.toString(), it) }
+            }.getOrNull()
         } ?: return
         if (socket !== webSocket) return
         when (parsed) {
@@ -224,16 +240,10 @@ class LiveRepository(context: Context, private val scope: CoroutineScope) {
             is VodsUpdate -> {
                 _vods.value = value.value
                 KickVodResolver.learnFromFeed(value.value)
-                _latestVod.value = value.value.firstOrNull()
+                _latestVod.value = value.value.firstOrNull { !it.inProgress && it.embedUrl?.let(LinkParser::parse) != null }
             }
             is VideosUpdate -> _videos.value = value.value
         }
-    }
-
-    private fun apply(type: String, data: JsonElement): Boolean {
-        val decoded = decode(type, data) ?: return false
-        commit(decoded)
-        return true
     }
 
     fun bannedReason(platform: String, id: String): String? {
