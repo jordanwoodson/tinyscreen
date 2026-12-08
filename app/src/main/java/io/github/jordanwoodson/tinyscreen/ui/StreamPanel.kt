@@ -613,7 +613,7 @@ fun BrowsePane(
             }
             if (bookmarks.isNotEmpty() && onOpenBookmark != null && onRemoveBookmark != null) {
                 header("Bookmarks")
-                items(bookmarks.take(5), key = { bm -> "bm:${bm.id}" }, span = { GridItemSpan(maxLineSpan) }, contentType = { "bookmark" }) { bm ->
+                items(bookmarks, key = { bm -> "bm:${bm.id}" }, span = { GridItemSpan(maxLineSpan) }, contentType = { "bookmark" }) { bm ->
                     ListItem(
                         headlineContent = { Text(bm.note.ifBlank { bm.title }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text("${bm.embed.platformName} · ${formatDuration(bm.positionMs)} · ${bm.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },

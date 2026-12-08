@@ -94,6 +94,11 @@ data class SecondaryPlayback(val embed: Embed, val restore: PlaybackCheckpoint? 
     }
 }
 
+/** Stable identity and time captured before the viewer starts typing a bookmark label. */
+data class BookmarkMoment(val platform: String, val id: String, val title: String, val positionMs: Long) : java.io.Serializable {
+    fun save(store: VodBookmarks, note: String) = store.add(Embed(platform, id), title, positionMs, note)
+}
+
 /**
  * [saved] survives Android closing the app in the background, so coming back reopens the embed (and
  * VOD position) you were watching rather than Destiny's stream.
@@ -487,25 +492,37 @@ class BigscreenViewModel(app: Application, private val saved: SavedStateHandle) 
         setEmbed(secondary.embed)
     }
 
-    fun addBookmark(note: String = ""): Boolean {
-        val embed = content.value.embed ?: return false
-        val pos = checkpointFor(embed)?.positionMs ?: return false
-        val title = (_playback.value as? Playback.Native)?.stream?.title ?: webMedia?.title ?: titleFor(embed)
-        bookmarkStore.add(embed, title, pos, note)
-        return true
+    fun captureBookmark(): BookmarkMoment? {
+        val embed = content.value.embed ?: return null
+        val position = checkpointFor(embed)?.positionMs ?: return null
+        val title = when (val playing = _playback.value) {
+            is Playback.Native -> playing.stream.title
+            is Playback.Web -> webMedia?.title
+            else -> null
+        } ?: titleFor(embed)
+        return BookmarkMoment(embed.platform, embed.id, title, position)
     }
+
+    fun saveBookmark(moment: BookmarkMoment, note: String) = moment.save(bookmarkStore, note)
 
     fun removeBookmark(id: String) = bookmarkStore.remove(id)
 
     fun openBookmark(bookmark: VodBookmark) {
         val embed = bookmark.embed
-        val active = (_playback.value as? Playback.Native)?.embed
-        if (active?.matches(embed.platform, embed.id) == true) {
-            linkJob?.cancel()
-            player.player.seekTo(bookmark.positionMs)
-            player.resume()
-        } else {
-            setEmbed(embed)
+        val playing = _playback.value
+        when {
+            playing is Playback.Native && playing.embed.matches(embed.platform, embed.id) -> {
+                linkJob?.cancel()
+                player.player.seekTo(bookmark.positionMs)
+                player.resume()
+            }
+            playing is Playback.Web && playing.embed == embed && _hashEmbed.value == embed -> {
+                linkJob?.cancel()
+                _playback.value = playing.copy(
+                    generation = ++webGeneration, restore = PlaybackCheckpoint(bookmark.positionMs, true), note = null,
+                )
+            }
+            else -> setEmbed(embed)
         }
     }
 

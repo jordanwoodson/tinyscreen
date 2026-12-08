@@ -393,7 +393,8 @@ private fun MainScreen(
     val watchingOnly by graph.chat.watchingOnly.collectAsState()
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var browseOpen by rememberSaveable { mutableStateOf(false) }
-    var bookmarkDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var bookmarkMoment by rememberSaveable { mutableStateOf<BookmarkMoment?>(null) }
+    val openBookmarkDialog = { bookmarkMoment = vm.captureBookmark() }
     var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
     var chatOnly by rememberSaveable { mutableStateOf(false) }
     var layoutSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -506,10 +507,10 @@ private fun MainScreen(
             onDismiss = { browseOpen = false },
         )
     }
-    if (bookmarkDialogOpen && !inPip) {
-        var note by remember { mutableStateOf("") }
+    bookmarkMoment?.takeUnless { inPip }?.let { moment ->
+        var note by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { bookmarkDialogOpen = false },
+            onDismissRequest = { bookmarkMoment = null },
             title = { Text("Bookmark this moment") },
             text = {
                 OutlinedTextField(
@@ -522,11 +523,12 @@ private fun MainScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    bookmarkDialogOpen = false
-                    if (vm.addBookmark(note)) scope.launch { snackbar.showSnackbar("Bookmark saved") }
+                    bookmarkMoment = null
+                    vm.saveBookmark(moment, note)
+                    scope.launch { snackbar.showSnackbar("Bookmark saved") }
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { bookmarkDialogOpen = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { bookmarkMoment = null }) { Text("Cancel") } },
         )
     }
 
@@ -695,7 +697,7 @@ private fun MainScreen(
                                     vm, host, activity,
                                     buttonsBelowTitle = layout == ScreenLayout.Stacked,
                                     wrapBadges = true,
-                                    onBookmark = { bookmarkDialogOpen = true },
+                                    onBookmark = openBookmarkDialog,
                                     allowSecondary = true,
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -763,7 +765,7 @@ private fun MainScreen(
                     onChatOnly = { chatOnly = it },
                     onLayoutPresets = { layoutSheetOpen = true },
                     onOpenEmbed = openEmbed,
-                    onBookmark = { bookmarkDialogOpen = true },
+                    onBookmark = openBookmarkDialog,
                     onMenu = openMenu,
                     onReconnect = reconnect,
                     dgg = dggHeader,
