@@ -91,6 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -789,23 +790,37 @@ fun SettingsScreen(
                 UnfoldedArrangement.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(arrangement = v) } }
             }
         }
-        entry(SettingsPage.Look, "Unfolded chat side left right swap sides", mode = UiMode.Unfolded) {
-            UiChipRow(
-                "Chat side",
-                "Which side chat sits on when unfolded",
-                ChatSide.entries.map { it.label },
-                unfoldedUi.chatSide.label,
-            ) { label ->
-                ChatSide.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(chatSide = v) } }
+        // As in the Layout sheet: stacked Theater has no side column, so the side only matters beside the
+        // video or the details rail
+        if (unfoldedUi.arrangement == UnfoldedArrangement.Beside || unfoldedUi.showDetailsPane) {
+            entry(SettingsPage.Look, "Unfolded chat side left right swap sides", mode = UiMode.Unfolded) {
+                UiChipRow(
+                    "Chat side",
+                    "Which side chat sits on when unfolded",
+                    ChatSide.entries.map { it.label },
+                    unfoldedUi.chatSide.label,
+                ) { label ->
+                    ChatSide.entries.firstOrNull { it.label == label }?.let { v -> updateUnfoldedUi { it.copy(chatSide = v) } }
+                }
             }
         }
         if (unfoldedUi.arrangement == UnfoldedArrangement.Beside) {
             entry(SettingsPage.Look, "Unfolded chat column width size slider", mode = UiMode.Unfolded) {
-                UiSliderRow(
-                    "Chat column width",
-                    unfoldedUi.chatWidthFraction,
-                    0.22f..0.62f,
-                ) { f -> updateUnfoldedUi { it.copy(chatWidthFraction = f) } }
+                // The range the layout can really draw on this window, as in the Layout sheet; opened on a
+                // phone-sized screen, the unfolded window isn't known, so the full range is offered
+                val window = LocalConfiguration.current
+                val widthRange = if (window.smallestScreenWidthDp >= 600) {
+                    besideChatWidthRange(window.screenWidthDp.toFloat())
+                } else {
+                    0.22f..0.62f
+                }
+                if (widthRange != null) {
+                    UiSliderRow(
+                        "Chat column width",
+                        unfoldedUi.chatWidthFraction,
+                        widthRange,
+                    ) { f -> updateUnfoldedUi { it.copy(chatWidthFraction = f) } }
+                }
             }
         } else if (unfoldedUi.showDetailsPane) {
             entry(SettingsPage.Look, "Unfolded stacked details rail width size slider", mode = UiMode.Unfolded) {
