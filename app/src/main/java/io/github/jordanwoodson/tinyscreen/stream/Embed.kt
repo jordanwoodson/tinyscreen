@@ -51,12 +51,8 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
         private val ID_FACEBOOK = Regex("""^[\w\d]{3,64}/videos/\d{10,20}$""")
         private val RUMBLE_PUB = Regex("""^(\w{7,12})/\?pub=(\w{3,10})$""")
 
-        // Same pattern as the bigscreen page, plus youtube-live which chat also links
-        private val HASH = Regex(
-            """^#(kick|kick-vod|kick-clip|twitch|twitch-vod|twitch-clip|youtube|youtube-live|facebook|rumble|vimeo|angelthump|linkers)/""" +
-                """([\w-]{1,64}/clips/[\w-]{1,128}|[\w\d]{3,64}/videos/\d{10,20}|[\w-]{3,64}/[\da-f-]{36}|[\w-]{3,64}|\w{7,12}/\?pub=\w{3,10})""" +
-                """(?:\?t=(\d+)s?)?(?:$|\?|&)""",
-        )
+        // Rumble's publisher parameter belongs to the id. Other query parameters follow it.
+        private val HASH = Regex("""^#([^/]+)/([^?&]+/\?pub=[^?&]+|[^?&]+)(?:\?t=(\d+)s?)?(?:$|[?&])""")
 
         /** Whether [id] matches the character set and shape allowed for [platform]. */
         fun isValidId(platform: String, id: String): Boolean = when (platform) {

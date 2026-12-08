@@ -40,7 +40,7 @@ class TwitchResolver : StreamResolver {
         when (embed.platform) {
             "twitch" -> resolveLive(embed)
             "twitch-vod" -> resolveVod(embed)
-            else -> resolveClip(embed.id)
+            else -> resolveClip(embed)
         }
     }
 
@@ -140,13 +140,17 @@ class TwitchResolver : StreamResolver {
         )
     }
 
-    private fun resolveClip(slug: String): ResolvedStream {
+    private fun resolveClip(embed: Embed): ResolvedStream {
         val body = buildJsonObject {
             put("operationName", "VideoAccessToken_Clip")
             putJsonObject("extensions") { putJsonObject("persistedQuery") { put("version", 1); put("sha256Hash", Twitch.CLIP_HASH) } }
-            putJsonObject("variables") { put("slug", slug); put("platform", "web") }
+            putJsonObject("variables") { put("slug", embed.id); put("platform", "web") }
         }
-        val json = Http.json.parseToJsonElement(Twitch.gql(body.toString()))
+        return parseClip(Twitch.gql(body.toString()), embed)
+    }
+
+    internal fun parseClip(response: String, embed: Embed): ResolvedStream {
+        val json = Http.json.parseToJsonElement(response)
         val clip = json["data"]["clip"]
         val sig = clip["playbackAccessToken"]["signature"].string ?: error("Clip not found")
         val value = clip["playbackAccessToken"]["value"].string ?: error("Clip not found")
@@ -158,6 +162,7 @@ class TwitchResolver : StreamResolver {
             kind = StreamKind.Progressive,
             isLive = false,
             subtitle = "Twitch clip",
+            startPositionMs = embed.startSeconds?.let { it * 1000L } ?: androidx.media3.common.C.TIME_UNSET,
         )
     }
 

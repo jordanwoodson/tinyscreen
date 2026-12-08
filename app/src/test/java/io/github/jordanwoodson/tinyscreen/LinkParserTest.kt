@@ -20,6 +20,21 @@ class LinkParserTest {
     }
 
     @Test
+    fun sharedClipsAndKickRecordingsReopenAtTheSavedMoment() {
+        val uuid = "01A2477B-CF10-75BA-BD13-93178DA6E5BB"
+        for (length in listOf(65, 128)) {
+            val slug = "A".repeat(length)
+            val clip = LinkParser.parse("https://clips.twitch.tv/$slug")!!
+            assertEquals(Embed("twitch-clip", slug, 17), LinkParser.parse(clip.copy(startSeconds = 17).bigscreenUrl))
+        }
+        val vod = LinkParser.parse("https://kick.com/Destiny/videos/$uuid?t=42")!!
+        assertEquals(Embed("kick-vod", "Destiny/$uuid", 42), LinkParser.parse(vod.bigscreenUrl))
+        assertNull(Embed.fromHash("#twitch-clip/" + "A".repeat(129)))
+        assertNull(Embed.fromHash("#twitch/" + "A".repeat(65)))
+        assertNull(Embed.fromHash("#kick-vod/Destiny/invalid"))
+    }
+
+    @Test
     fun parsesPlatformLinks() {
         assertEquals(Embed("kick", "destiny"), LinkParser.parse("https://kick.com/Destiny"))
         assertEquals(Embed("youtube", "dQw4w9WgXcQ"), LinkParser.parse("watch https://youtu.be/dQw4w9WgXcQ"))
