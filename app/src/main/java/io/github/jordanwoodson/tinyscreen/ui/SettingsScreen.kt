@@ -92,6 +92,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -592,6 +593,7 @@ fun SettingsScreen(
                 modeSubtitle,
                 ThemeMode.entries.map { it.label },
                 settings.themeMode.label,
+                trailingCheck = true,
             ) { label ->
                 onChange { s -> s.copy(themeMode = ThemeMode.entries.first { it.label == label }) }
             }
@@ -879,8 +881,9 @@ fun SettingsScreen(
 
     // With the room for it (unfolded, a tablet) the pages are listed beside the one that's open
     BoxWithConstraints {
-        val twoPane = maxWidth >= 720.dp && maxHeight >= 480.dp
-        val listWidth = (maxWidth * 0.36f).coerceIn(280.dp, 360.dp)
+        val windowWidth = with(LocalDensity.current) { constraints.maxWidth.toDp() }
+        val twoPane = windowWidth >= 720.dp
+        val listWidth = (windowWidth * 0.36f).coerceIn(280.dp, 360.dp)
         BackHandler(enabled = page != null && !twoPane) { page = null }
         Scaffold(
             topBar = {
@@ -935,7 +938,12 @@ fun SettingsScreen(
                     val inPage = hits.filter { it.page == p }
                     if (inPage.isNotEmpty()) {
                         item { Header(p.title) }
-                        items(inPage.size) { inPage[it].content() }
+                        inPage.groupBy { it.mode }.forEach { (mode, matches) ->
+                            if (mode != null) {
+                                item { Header(if (mode == inferredMode) "${mode.name} · Active" else mode.name) }
+                            }
+                            items(matches.size) { matches[it].content() }
+                        }
                     }
                 }
             }
@@ -1169,7 +1177,14 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ChoiceRow(title: String, subtitle: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun ChoiceRow(
+    title: String,
+    subtitle: String,
+    options: List<String>,
+    selected: String,
+    trailingCheck: Boolean = false,
+    onSelect: (String) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     ListItem(
         headlineContent = { Text(title) },
@@ -1179,6 +1194,9 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                     options.forEach { option ->
                         val chosen = option == selected
+                        val check: (@Composable () -> Unit)? = if (chosen) {
+                            { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                        } else null
                         FilterChip(
                             selected = chosen,
                             onClick = { onSelect(option) },
@@ -1187,6 +1205,7 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                                 selectedContainerColor = scheme.primaryContainer,
                                 selectedLabelColor = scheme.onPrimaryContainer,
                                 selectedLeadingIconColor = scheme.onPrimaryContainer,
+                                selectedTrailingIconColor = scheme.onPrimaryContainer,
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -1196,12 +1215,8 @@ private fun ChoiceRow(title: String, subtitle: String, options: List<String>, se
                                 selectedBorderWidth = 1.dp,
                             ),
                             label = { Text(option) },
-                            // Not by fill alone: the tick says which one is chosen
-                            leadingIcon = if (chosen) {
-                                { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
-                            } else {
-                                null
-                            },
+                            leadingIcon = if (trailingCheck) null else check,
+                            trailingIcon = if (trailingCheck) check else null,
                         )
                     }
                 }

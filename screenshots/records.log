@@ -150,3 +150,12 @@
   added: start-one-handed_phone.png
   added: start-theater_unfolded.png
 
+2026-12-08T04:23Z  Codex (973454b)
+  why: Show the selected theme mode with a trailing check and distinguish active layout profiles in Settings search.
+  changed: settings-look-light_phone.png
+  changed: settings-look-light_unfolded.png
+  changed: settings-look_phone.png
+  changed: settings-look_unfolded.png
+  added: settings-search_phone.png
+  added: settings-search_unfolded.png
+

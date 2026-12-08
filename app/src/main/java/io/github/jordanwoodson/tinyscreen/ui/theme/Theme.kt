@@ -1,6 +1,9 @@
 package io.github.jordanwoodson.tinyscreen.ui.theme
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -12,7 +15,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,12 +25,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.AppTheme
 import io.github.jordanwoodson.tinyscreen.settings.ThemeMode
 import io.github.jordanwoodson.tinyscreen.settings.ThemeSchedule
 import java.util.Calendar
-import kotlinx.coroutines.delay
 
 /** Whether the resolved Tinyscreen theme is currently dark. */
 val LocalIsDarkTheme = compositionLocalOf { true }
@@ -591,21 +594,20 @@ fun rememberResolvedDarkTheme(
     var scheduledDark by remember(darkStartMinutes, darkEndMinutes) {
         mutableStateOf(isDarkNowInSchedule(darkStartMinutes, darkEndMinutes))
     }
-    LaunchedEffect(darkStartMinutes, darkEndMinutes) {
-        while (true) {
-            val cal = Calendar.getInstance()
-            val nowMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-            scheduledDark = ThemeSchedule.isDarkAt(nowMinutes, darkStartMinutes, darkEndMinutes)
-            val waitMs = ThemeSchedule.millisUntilNextBoundary(
-                nowMinutes = nowMinutes,
-                nowSecond = cal.get(Calendar.SECOND),
-                nowMilli = cal.get(Calendar.MILLISECOND),
-                startMinutes = darkStartMinutes,
-                endMinutes = darkEndMinutes,
-            )
-            // +250ms ensures the clock has ticked cleanly past the boundary before re-evaluating
-            delay(waitMs.coerceIn(1_000L, 60L * 60_000L) + 250L)
+    val context = LocalContext.current
+    LifecycleResumeEffect(context, darkStartMinutes, darkEndMinutes) {
+        fun refresh() { scheduledDark = isDarkNowInSchedule(darkStartMinutes, darkEndMinutes) }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = refresh()
         }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        refresh()
+        onPauseOrDispose { context.unregisterReceiver(receiver) }
     }
     return scheduledDark
 }

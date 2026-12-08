@@ -9,11 +9,13 @@ import android.view.Display.DEFAULT_DISPLAY
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -205,6 +207,12 @@ class ScreenshotTest(private val display: Display) {
                 click("Layout and appearance")
                 waitFor("Theme mode")
                 capture("settings-look-light")
+                if (display == Display.Phone) {
+                    compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick)
+                }
+                compose.onNode(hasSetTextAction()).performTextReplacement("chat bar position")
+                waitFor(if (display == Display.Unfolded) "Unfolded · Active" else "Normal · Active")
+                capture("settings-search")
             }
         }
     }
