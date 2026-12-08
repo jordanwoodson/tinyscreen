@@ -204,6 +204,8 @@ fun TinyscreenRoot(activity: MainActivity, host: HostActions) {
                 overlay = Overlay.Whispers
             }
         }
+        // `/open nick` typed in chat
+        LaunchedEffect(Unit) { graph.chat.whispersScreenRequests.collect { overlay = Overlay.Whispers } }
 
         if (confirmLogout && !inPip) {
             AlertDialog(

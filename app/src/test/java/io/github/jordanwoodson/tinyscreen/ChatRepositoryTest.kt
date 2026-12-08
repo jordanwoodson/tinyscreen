@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.jordanwoodson.tinyscreen.chat.ChatAssets
 import io.github.jordanwoodson.tinyscreen.chat.ChatLine
 import io.github.jordanwoodson.tinyscreen.chat.ChatRepository
+import io.github.jordanwoodson.tinyscreen.chat.Conversation
 import io.github.jordanwoodson.tinyscreen.chat.InfoKind
 import io.github.jordanwoodson.tinyscreen.chat.WhisperMessage
 import io.github.jordanwoodson.tinyscreen.chat.WhisperState
@@ -12,8 +13,12 @@ import kotlinx.coroutines.CompletableDeferred
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -259,5 +264,133 @@ class ChatRepositoryTest {
         val fresh = ChatRepository(app, appScope, SettingsRepository(app, appScope), ChatAssets(app))
         assertEquals(listOf("hello"), fresh.sentHistoryList.value)
         assertEquals("""["hello"]""", prefs.getString("sent_history", null))
+    }
+
+    @Test
+    fun openCommandBringsUpTheWhispersScreen() = runBlocking {
+        chat.receive("""ME {"id":1,"nick":"Jordan","roles":[],"features":[]}""")
+        val request = async(start = CoroutineStart.UNDISPATCHED) { chat.whispersScreenRequests.first() }
+        chat.submit("/open Alice")
+        withTimeout(2_000) { request.await() }
+        chat.idle()
+        assertEquals("Alice", chat.openConversation.value)
+    }
+
+    private fun convo(nick: String, text: String, ts: Long, unread: Int = 0) = Conversation(null, nick, text, ts, unread, false)
+
+    /** Conversation list and unread count calls that wait for the test to answer them. */
+    private class FakeLists : ChatRepository.WhisperHttp {
+        val asked = ArrayDeque<CompletableDeferred<Unit>>()
+        val searches = HashMap<String?, CompletableDeferred<List<Conversation>>>()
+        val counts = ArrayDeque<CompletableDeferred<Int?>>()
+        val countAsked = CompletableDeferred<Unit>()
+        val listAsked = CompletableDeferred<Unit>()
+        override suspend fun inbox(nick: String): List<WhisperMessage> = emptyList()
+        override suspend fun conversations(search: String?): List<Conversation> {
+            listAsked.complete(Unit)
+            return searches.getValue(search).await()
+        }
+        override suspend fun unreadCount(): Int? {
+            countAsked.complete(Unit)
+            return counts.removeFirstOrNull()?.await()
+        }
+        override suspend fun markRead(messageId: Long) = Unit
+    }
+
+    @Test
+    fun searchResultsStayApartFromTheInbox() = runBlocking {
+        val http = FakeLists()
+        chat.whisperHttp = http
+        chat.receive("""ME {"id":1,"nick":"Jordan"}""")
+        http.searches["ali"] = CompletableDeferred(listOf(convo("Alice", "hi", 1_000)))
+        http.searches[null] = CompletableDeferred(listOf(convo("Alice", "hi", 1_000), convo("Zed", "yo", 900)))
+        chat.searchConversations(" ali ")
+        assertEquals("ali", chat.conversationSearch.value?.query)
+        assertEquals(listOf("Alice"), chat.conversationSearch.value?.results?.map { it.username })
+        // Someone else whispering lands in the inbox, not in the results
+        chat.receive("""PRIVMSG {"nick":"Bob","data":"hey","timestamp":2000,"messageid":11}""")
+        assertEquals(listOf("Alice"), chat.conversationSearch.value?.results?.map { it.username })
+        assertEquals(listOf("Bob"), chat.conversations.value.map { it.username })
+        // A match for the query joins them
+        chat.receive("""PRIVMSG {"nick":"Alicia","data":"hello","timestamp":3000,"messageid":12}""")
+        assertEquals(listOf("Alicia", "Alice"), chat.conversationSearch.value?.results?.map { it.username })
+        // A full refresh replaces the inbox, not the results
+        chat.refreshWhispers()
+        assertEquals(listOf("Alicia", "Alice"), chat.conversationSearch.value?.results?.map { it.username })
+        assertEquals(listOf("Alice", "Zed"), chat.conversations.value.map { it.username })
+        chat.searchConversations("")
+        assertNull(chat.conversationSearch.value)
+    }
+
+    @Test
+    fun aRefreshKeepsWhispersThatArriveWhileItLoads() = runBlocking {
+        val http = FakeLists()
+        chat.whisperHttp = http
+        chat.receive("""ME {"id":1,"nick":"Jordan"}""")
+        val firstCount = CompletableDeferred<Int?>()
+        http.counts.addLast(firstCount)
+        http.counts.addLast(CompletableDeferred(1))
+        val list = CompletableDeferred<List<Conversation>>()
+        http.searches[null] = list
+        val refresh = async { chat.refreshWhispers() }
+        withTimeout(2_000) { http.countAsked.await() }
+        // The server counted before this whisper came in
+        chat.receive("""PRIVMSG {"nick":"Alice","data":"new","timestamp":5000,"messageid":21}""")
+        firstCount.complete(0)
+        withTimeout(2_000) { http.listAsked.await() }
+        chat.receive("""PRIVMSG {"nick":"Carol","data":"later","timestamp":6000,"messageid":22}""")
+        list.complete(listOf(convo("Alice", "old", 1_000), convo("Bob", "older", 500)))
+        withTimeout(2_000) { refresh.await() }
+        assertEquals(listOf("Carol", "Alice", "Bob"), chat.conversations.value.map { it.username })
+        val alice = chat.conversations.value.first { it.username == "Alice" }
+        assertEquals("new", alice.lastMessage)
+        assertEquals(1, alice.unread)
+        // The server's second count has Alice; Carol came in after it
+        assertEquals(2, chat.unreadWhispers.value)
+    }
+
+    @Test
+    fun aConversationThatFailsToLoadCanBeRetried() = runBlocking {
+        val failing = object : ChatRepository.WhisperHttp {
+            override suspend fun inbox(nick: String): List<WhisperMessage> = throw java.io.IOException("offline")
+            override suspend fun unreadCount(): Int? = null
+            override suspend fun markRead(messageId: Long) = Unit
+        }
+        chat.whisperHttp = failing
+        chat.receive("""ME {"id":1,"nick":"Jordan"}""")
+        chat.openWhisper("Alice")
+        chat.idle()
+        chat.setVisibleConversation("Alice")
+        settle()
+        assertTrue(chat.conversationLoadFailed.value)
+        chat.whisperHttp = FakeInbox(listOf(aliceHello)).also { it.gate.complete(Unit) }
+        chat.retryConversation()
+        settle()
+        assertFalse(chat.conversationLoadFailed.value)
+        assertEquals(listOf(7L), chat.conversationMessages.value.map { it.id })
+    }
+
+    @Test
+    fun aWhisperTheConnectionLostIsSettledByTheInbox() {
+        fun mine(text: String, ts: Long, state: WhisperState) = WhisperMessage(null, "Jordan", "Alice", text, ts, state)
+        val stored = listOf(WhisperMessage(3, "Jordan", "Alice", "arrived", 2_000))
+        val local = listOf(mine("arrived", 2_050, WhisperState.Unconfirmed), mine("lost", 2_100, WhisperState.Unconfirmed))
+        val settled = ChatRepository.settleUnconfirmed(ChatRepository.mergeInbox(stored, local), loadedAt = 3_000)
+        // The server has the first one; the second never got there and can be sent again
+        assertEquals(listOf(3L, null), settled.map { it.id })
+        assertEquals(listOf(WhisperState.Sent, WhisperState.Failed), settled.map { it.state })
+        // One sent after the load started is not judged by it
+        val later = ChatRepository.settleUnconfirmed(listOf(mine("new", 4_000, WhisperState.Unconfirmed)), loadedAt = 3_000)
+        assertEquals(WhisperState.Unconfirmed, later.single().state)
+    }
+
+    @Test
+    fun draftsBelongToTheAccount() = runBlocking {
+        chat.receive("""ME {"id":1,"nick":"First"}""")
+        chat.setWhisperDraft("Alice", "half a thought")
+        assertEquals("half a thought", chat.whisperDraft("alice"))
+        assertEquals("", chat.whisperDraft("Bob"))
+        chat.receive("""ME {"id":2,"nick":"Second"}""")
+        assertEquals("", chat.whisperDraft("Alice"))
     }
 }

@@ -243,7 +243,12 @@ data class Conversation(
     val lastMessageFromMe: Boolean,
 )
 
-enum class WhisperState { Sending, Sent, Failed }
+enum class WhisperState {
+    Sending, Sent, Failed,
+
+    /** The connection dropped before the server confirmed it; the inbox will tell whether it went. */
+    Unconfirmed,
+}
 
 data class WhisperMessage(
     val id: Long?,

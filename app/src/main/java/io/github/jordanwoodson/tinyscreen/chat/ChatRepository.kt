@@ -9,6 +9,7 @@ import io.github.jordanwoodson.tinyscreen.settings.AppSettings
 import io.github.jordanwoodson.tinyscreen.settings.SettingsRepository
 import io.github.jordanwoodson.tinyscreen.stream.Embed
 import io.github.jordanwoodson.tinyscreen.stream.Times
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,7 +131,12 @@ class ChatRepository(
     val watchingOnly: StateFlow<Boolean> = _watchingOnly.asStateFlow()
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    /** The whole inbox, newest first. A search never replaces it: see [conversationSearch]. */
     val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+
+    private val _conversationSearch = MutableStateFlow<ConversationSearch?>(null)
+    /** The server's matches for the inbox search, kept apart from the inbox and updated live. */
+    val conversationSearch: StateFlow<ConversationSearch?> = _conversationSearch.asStateFlow()
 
     private val _unreadWhispers = MutableStateFlow(0)
     val unreadWhispers: StateFlow<Int> = _unreadWhispers.asStateFlow()
@@ -266,8 +272,7 @@ class ChatRepository(
             reconnectJob?.cancel()
             socket?.close(1000, null)
             socket = null
-            pendingWhispers.clear()
-            lastSendWasWhisper = false
+            dropPendingWhispers()
             _status.value = ConnectionStatus.Disconnected
         }
     }
@@ -281,8 +286,7 @@ class ChatRepository(
             reconnectJob?.cancel()
             val old = socket
             socket = null
-            pendingWhispers.clear()
-            lastSendWasWhisper = false
+            dropPendingWhispers()
             old?.close(1000, null)
             connect()
         }
@@ -298,8 +302,7 @@ class ChatRepository(
             // Any socket from before the network dropped is dead, even if OkHttp hasn't noticed yet
             val old = socket
             socket = null
-            pendingWhispers.clear()
-            lastSendWasWhisper = false
+            dropPendingWhispers()
             old?.cancel()
             connect()
         }
@@ -321,6 +324,10 @@ class ChatRepository(
                     // A "too many connections" or ban from an earlier session shouldn't stop later retries
                     stopReconnecting = false
                     _status.value = ConnectionStatus.Connected
+                    // Sends the last connection lost, or a load the outage broke, can be settled now
+                    visibleConversation.value?.let { nick ->
+                        if (_conversationLoadFailed.value || _conversationMessages.value.any { it.state == WhisperState.Unconfirmed }) loadInbox(nick)
+                    }
                 }
             }
 
@@ -346,8 +353,7 @@ class ChatRepository(
     private fun onDisconnected(webSocket: WebSocket, code: Int) {
         if (socket !== webSocket) return
         socket = null
-        pendingWhispers.clear()
-        lastSendWasWhisper = false
+        dropPendingWhispers()
         votePending = false
         _status.value = ConnectionStatus.Disconnected
         endPoll(silent = true)
@@ -669,6 +675,7 @@ class ChatRepository(
             }
         } else {
             _unreadWhispers.value = _unreadWhispers.value + 1
+            unreadArrivals++
             if (!history && settings.notifyWhispers) _alerts.tryEmit(accountGeneration to ChatAlert.Whisper(from, text, ts, id))
         }
         // Bump the conversation to the top
@@ -678,7 +685,7 @@ class ChatRepository(
             (existing?.unread ?: 0) + if (reading) 0 else 1,
             lastMessageFromMe = false,
         )
-        _conversations.value = listOf(updated) + _conversations.value.filterNot { it.username.equals(from, ignoreCase = true) }
+        bumpConversation(updated)
         if (settings.whispersInChat) {
             val user = usersMap[from.lowercase()] ?: ChatUser(nick = from)
             val f = formatter.format(text, user)
@@ -1089,22 +1096,115 @@ class ChatRepository(
     suspend fun refreshWhispers() = withContext(dispatcher) {
         if (_me.value == null) return@withContext
         val account = accountGeneration
-        ChatApi.unreadCount()?.let { if (account == accountGeneration) _unreadWhispers.value = it }
-        if (account == accountGeneration) {
-            runCatching { ChatApi.conversations() }.onSuccess { if (account == accountGeneration) _conversations.value = it }
-        }
+        val start = conversationChanges
+        refreshUnread(account)
+        if (account != accountGeneration) return@withContext
+        val fetched = fetchOrNull { whisperHttp.conversations(null) } ?: return@withContext
+        if (account != accountGeneration) return@withContext
+        // Whispers that came in on the socket while this was on its way are newer than the snapshot
+        val fresh = _conversations.value.filter { changedSince(it.username, start) }
+        _conversations.value = mergeConversations(fetched, fresh)
     }
 
     suspend fun searchConversations(query: String) = withContext(dispatcher) {
+        val q = query.trim()
+        searchQuery = q
+        if (q.isEmpty()) {
+            _conversationSearch.value = null
+            return@withContext
+        }
         if (_me.value == null) return@withContext
         val account = accountGeneration
-        runCatching { ChatApi.conversations(query) }.onSuccess { if (account == accountGeneration) _conversations.value = it }
-        Unit
+        val start = conversationChanges
+        val found = fetchOrNull { whisperHttp.conversations(q) } ?: return@withContext
+        // A slower answer to an earlier query must not replace the current one
+        if (account != accountGeneration || searchQuery != q) return@withContext
+        val fresh = _conversations.value.filter { c ->
+            changedSince(c.username, start) && (matchesSearch(c.username, q) || found.any { it.username.equals(c.username, true) })
+        }
+        _conversationSearch.value = ConversationSearch(q, mergeConversations(found, fresh))
+    }
+
+    /** The conversations the server found for [query]. */
+    data class ConversationSearch(val query: String, val results: List<Conversation>)
+
+    private var searchQuery = ""
+    /** Counts local changes to the conversation list, and when each conversation last changed. */
+    private var conversationChanges = 0L
+    private val conversationChangedAt = HashMap<String, Long>()
+    /** Counts whispers that raised the unread badge, so a count fetched meanwhile doesn't erase them. */
+    private var unreadArrivals = 0L
+
+    private fun changedSince(username: String, start: Long) = (conversationChangedAt[username.lowercase()] ?: 0L) > start
+
+    private fun touchConversation(username: String) {
+        conversationChangedAt[username.lowercase()] = ++conversationChanges
+    }
+
+    /** Moves [c] to the top of the inbox, and of the search results when it belongs there. */
+    private fun bumpConversation(c: Conversation) {
+        touchConversation(c.username)
+        _conversations.value = listOf(c) + _conversations.value.filterNot { it.username.equals(c.username, ignoreCase = true) }
+        _conversationSearch.value?.let { search ->
+            val listed = search.results.any { it.username.equals(c.username, ignoreCase = true) }
+            if (listed || matchesSearch(c.username, search.query)) {
+                _conversationSearch.value = search.copy(results = listOf(c) + search.results.filterNot { it.username.equals(c.username, ignoreCase = true) })
+            }
+        }
+    }
+
+    private fun markConversationRead(nick: String) {
+        touchConversation(nick)
+        fun List<Conversation>.read() = map { if (it.username.equals(nick, true)) it.copy(unread = 0) else it }
+        _conversations.value = _conversations.value.read()
+        _conversationSearch.value = _conversationSearch.value?.let { it.copy(results = it.results.read()) }
+    }
+
+    /** The unread count, without losing whispers that arrive while it's fetched. */
+    private suspend fun refreshUnread(account: Long) {
+        for (attempt in 0..1) {
+            val start = unreadArrivals
+            val count = whisperHttp.unreadCount() ?: return
+            if (account != accountGeneration) return
+            val arrived = (unreadArrivals - start).toInt()
+            // Whether the server counted those yet is unknown: ask again once, then add them
+            if (arrived == 0 || attempt == 1) {
+                _unreadWhispers.value = count + arrived
+                return
+            }
+        }
+    }
+
+    /** The call's result, or null when it failed. Cancellation still cancels. */
+    private suspend fun <T> fetchOrNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "whisper request failed: ${e.message}")
+        null
     }
 
     private var inboxJob: Job? = null
     private val _visibleConversation = MutableStateFlow<String?>(null)
     val visibleConversation = _visibleConversation.asStateFlow()
+
+    private val _conversationLoadFailed = MutableStateFlow(false)
+    /** The open conversation's messages couldn't be loaded; [retryConversation] tries again. */
+    val conversationLoadFailed: StateFlow<Boolean> = _conversationLoadFailed.asStateFlow()
+
+    private val _whispersScreenRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** `/open nick` picked a conversation: the Whispers screen should come up on it. */
+    val whispersScreenRequests: SharedFlow<Unit> = _whispersScreenRequests.asSharedFlow()
+
+    /** Unsent text per conversation, kept for the session and dropped with the account. */
+    private val whisperDrafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun whisperDraft(nick: String): String = whisperDrafts[nick.lowercase()].orEmpty()
+
+    fun setWhisperDraft(nick: String, text: String) {
+        if (text.isEmpty()) whisperDrafts.remove(nick.lowercase()) else whisperDrafts[nick.lowercase()] = text
+    }
 
     fun openWhisper(nick: String?) {
         scope.launch {
@@ -1114,6 +1214,7 @@ class ChatRepository(
             _openConversation.value = nick
             _conversationMessages.value = emptyList()
             _whisperNotice.value = null
+            _conversationLoadFailed.value = false
         }
     }
 
@@ -1125,14 +1226,31 @@ class ChatRepository(
             _visibleConversation.value = visible
             inboxJob?.cancel()
             if (visible == null) return@launch
-            val account = accountGeneration
-            inboxJob = scope.launch {
-                val messages = runCatching { whisperHttp.inbox(visible) }.getOrNull() ?: return@launch
-                if (account != accountGeneration || visible != visibleConversation.value) return@launch
-                _conversationMessages.value = mergeInbox(messages, _conversationMessages.value)
-                _conversations.value = _conversations.value.map { if (it.username.equals(visible, true)) it.copy(unread = 0) else it }
-                whisperHttp.unreadCount()?.let { if (account == accountGeneration) _unreadWhispers.value = it }
+            loadInbox(visible)
+        }
+    }
+
+    /** Loads the visible conversation again after it failed to load. */
+    fun retryConversation() {
+        scope.launch { _visibleConversation.value?.let { loadInbox(it) } }
+    }
+
+    private fun loadInbox(nick: String, delayMs: Long = 0) {
+        inboxJob?.cancel()
+        val account = accountGeneration
+        inboxJob = scope.launch {
+            if (delayMs > 0) delay(delayMs)
+            _conversationLoadFailed.value = false
+            val startedAt = now()
+            val messages = fetchOrNull { whisperHttp.inbox(nick) }
+            if (account != accountGeneration || nick != visibleConversation.value) return@launch
+            if (messages == null) {
+                _conversationLoadFailed.value = true
+                return@launch
             }
+            _conversationMessages.value = settleUnconfirmed(mergeInbox(messages, _conversationMessages.value), startedAt)
+            markConversationRead(nick)
+            refreshUnread(account)
         }
     }
 
@@ -1140,6 +1258,7 @@ class ChatRepository(
     @VisibleForTesting
     internal interface WhisperHttp {
         suspend fun inbox(nick: String): List<WhisperMessage> = ChatApi.inbox(nick)
+        suspend fun conversations(search: String?): List<Conversation> = ChatApi.conversations(search)
         suspend fun unreadCount(): Int? = ChatApi.unreadCount()
         suspend fun markRead(messageId: Long) = ChatApi.markRead(messageId)
     }
@@ -1153,6 +1272,16 @@ class ChatRepository(
 
     /** Sends from the conversation screen. Returns whether it went, so a failed draft can stay put. */
     suspend fun submitWhisper(nick: String, text: String): Boolean = withContext(dispatcher) { whisper(nick, text, fromDm = true) }
+
+    /** Sends a whisper that wasn't sent again; its old bubble goes once the new one is on its way. */
+    suspend fun retryWhisper(message: WhisperMessage): Boolean = withContext(dispatcher) {
+        val nick = _openConversation.value ?: return@withContext false
+        if (message.state != WhisperState.Failed || !whisper(nick, message.text, fromDm = true)) return@withContext false
+        val list = _conversationMessages.value
+        val idx = list.indexOf(message)
+        if (idx >= 0) _conversationMessages.value = list.toMutableList().also { it.removeAt(idx) }
+        true
+    }
 
     private val _whisperNotice = MutableStateFlow<String?>(null)
     /** Why the last whisper from the conversation screen couldn't be sent. */
@@ -1186,9 +1315,22 @@ class ChatRepository(
                 WhisperMessage(null, _me.value?.nick.orEmpty(), nick, msg, now(), state = WhisperState.Sending)
         }
         val existing = _conversations.value.firstOrNull { it.username.equals(nick, ignoreCase = true) }
-        _conversations.value = listOf(Conversation(existing?.userId, existing?.username ?: nick, msg, now(), 0, true)) +
-            _conversations.value.filterNot { it.username.equals(nick, ignoreCase = true) }
+        bumpConversation(Conversation(existing?.userId, existing?.username ?: nick, msg, now(), 0, true))
         return true
+    }
+
+    /**
+     * The connection is gone, and with it any confirmation of the whispers still on their way. Their
+     * bubbles say so until the inbox shows whether the server got them.
+     */
+    private fun dropPendingWhispers() {
+        pendingWhispers.clear()
+        lastSendWasWhisper = false
+        val list = _conversationMessages.value
+        if (list.none { it.state == WhisperState.Sending }) return
+        _conversationMessages.value = list.map { if (it.state == WhisperState.Sending) it.copy(state = WhisperState.Unconfirmed) else it }
+        // Give the server a moment to store what it got; the inbox works without the socket
+        visibleConversation.value?.let { loadInbox(it, delayMs = 1_500) }
     }
 
     private fun markWhisper(sent: PendingWhisper, state: WhisperState, error: String?) {
@@ -1368,7 +1510,10 @@ class ChatRepository(
                 val target = lastWhisperer ?: (_lines.value.lastOrNull { it is ChatLine.User && it.user.key != me?.key } as? ChatLine.User)?.user?.nick
                 if (target == null) info(InfoKind.Info, "No one to reply to. :(") else _inputRequests.tryEmit("/w $target ")
             }
-            "OPEN", "O" -> args.firstOrNull()?.let { openWhisper(it) }
+            "OPEN", "O" -> args.firstOrNull()?.let {
+                openWhisper(it)
+                _whispersScreenRequests.tryEmit(Unit)
+            }
             "EXIT" -> openWhisper(null)
             "EMBED", "E" -> args.firstOrNull()?.let { link ->
                 val embed = io.github.jordanwoodson.tinyscreen.stream.LinkParser.parse(link)
@@ -1586,11 +1731,16 @@ class ChatRepository(
         _me.value = null
         _lines.value = _lines.value.filterNot { it is ChatLine.User && it.whisper }
         _conversations.value = emptyList()
+        _conversationSearch.value = null
+        searchQuery = ""
+        conversationChangedAt.clear()
         _unreadWhispers.value = 0
         _visibleConversation.value = null
         _openConversation.value = null
         _conversationMessages.value = emptyList()
         _whisperNotice.value = null
+        _conversationLoadFailed.value = false
+        whisperDrafts.clear()
         pendingWhispers.clear()
         sentHistory.clear()
         publishSentHistory()
@@ -1704,6 +1854,27 @@ class ChatRepository(
         internal fun keepsInHistory(text: String): Boolean {
             val cmd = COMMAND.find(text.trim()) ?: return true
             return cmd.groupValues[1].uppercase(Locale.ROOT) !in PRIVATE_COMMANDS
+        }
+
+        private fun matchesSearch(username: String, query: String) = username.contains(query, ignoreCase = true)
+
+        /** A fetched conversation list with the [fresh] local entries that changed while it was fetched. */
+        @VisibleForTesting
+        internal fun mergeConversations(fetched: List<Conversation>, fresh: List<Conversation>): List<Conversation> =
+            (fresh + fetched.filterNot { f -> fresh.any { it.username.equals(f.username, ignoreCase = true) } })
+                .sortedByDescending { it.timestamp }
+
+        /**
+         * After an inbox load that started at [loadedAt]: a send the connection lost that the inbox
+         * doesn't have (it would have replaced it) didn't reach the server, so it can be sent again.
+         */
+        @VisibleForTesting
+        internal fun settleUnconfirmed(messages: List<WhisperMessage>, loadedAt: Long): List<WhisperMessage> = messages.map {
+            if (it.state == WhisperState.Unconfirmed && it.timestamp < loadedAt) {
+                it.copy(state = WhisperState.Failed, error = "the connection was lost")
+            } else {
+                it
+            }
         }
 
         /**
