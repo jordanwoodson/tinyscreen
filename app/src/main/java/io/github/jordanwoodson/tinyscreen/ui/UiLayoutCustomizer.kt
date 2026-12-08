@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -112,6 +113,8 @@ fun UiLayoutSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = surface,
+        // Kept below the status bar so every icon in it sits over the same band
+        modifier = if (lightStatusBar != null) Modifier.statusBarsPadding() else Modifier,
         properties = lightStatusBar?.let {
             ModalBottomSheetProperties(
                 isAppearanceLightStatusBars = it,
