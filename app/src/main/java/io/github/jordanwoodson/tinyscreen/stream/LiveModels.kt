@@ -70,6 +70,8 @@ data class TopEmbed(
     val mediaItem: EmbedMediaItem? = null,
 ) {
     val metadata: EmbedMetadata? get() = mediaItem?.metadata
+    /** The stream's own viewer count from its platform, while it's live; [count] is chatters watching it. */
+    val streamViewers: Int? get() = metadata?.takeIf { it.live == true }?.viewers
     val displayName: String get() = metadata?.displayName ?: mediaItem?.identifier?.mediaId ?: id
     val embed: Embed get() = Embed(platform, mediaItem?.identifier?.mediaId ?: id)
 }

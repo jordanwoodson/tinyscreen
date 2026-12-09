@@ -245,3 +245,34 @@
   removed: start_unfolded.annotated.png
   removed: start-warm-light_phone.annotated.png
 
+2026-12-09T18:09Z  Claude Code (4d90fdc)
+  why: Embed links show the stream's own viewer count (live embeds only) instead of chatters watching; the fixture's chessclub embed is now live with 2,603 viewers to cover it
+  changed: blocked_cover.png
+  changed: blocked_phone-dark.png
+  changed: blocked_phone.png
+  changed: blocked_unfolded.png
+  changed: chat-only-disconnected_cover.png
+  changed: drawer_unfolded.png
+  changed: embed_cover.png
+  changed: embed_phone-dark.png
+  changed: embed_phone.png
+  changed: embed_unfolded.png
+  changed: history_cover.png
+  changed: history-empty_cover.png
+  changed: history-empty_phone-dark.png
+  changed: history-empty_phone.png
+  changed: history-empty_unfolded.png
+  changed: history_phone-dark.png
+  changed: history_phone.png
+  changed: history_unfolded.png
+  changed: start_cover.png
+  changed: start-left-handed_unfolded.png
+  changed: start-light_phone.png
+  changed: start-light_unfolded.png
+  changed: start-nord-dark_phone.png
+  changed: start_phone-dark.png
+  changed: start_phone.png
+  changed: start-stacked_unfolded.png
+  changed: start_unfolded.png
+  changed: start-warm-light_phone.png
+

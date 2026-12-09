@@ -365,7 +365,7 @@ fun StreamControls(
                 is Content.Embedded -> {
                     val meta = content.meta?.metadata
                     Badge("Embed", BadgeTone.Danger)
-                    if (meta?.live == true && meta.viewers != null) Badge(formatViewers(meta.viewers), BadgeTone.Neutral)
+                    content.meta?.streamViewers?.let { Badge(formatViewers(it), BadgeTone.Neutral) }
                     if (meta?.live == true) Times.parse(meta.createdDate)?.let { UptimeBadge(it) }
                     Badge(content.embed.platformName, BadgeTone.Primary, platformIcon(content.embed.platform))
                     embedOwnerLabel(content.embed, meta?.displayName, resolvedSubtitle)?.let { Badge(it, BadgeTone.Neutral) }
@@ -534,23 +534,26 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 160.dp),
                 )
-                Spacer(Modifier.width(6.dp))
-                WatchingCount(e.count, tint.copy(alpha = 0.75f))
+                e.streamViewers?.let {
+                    Spacer(Modifier.width(6.dp))
+                    ViewerCount(it, tint.copy(alpha = 0.75f))
+                }
             }
         }
     }
 }
 
 /**
- * How many chatters are watching an embed, with the eye that tells it apart from the name before it
- * and from the stream's own viewer count. destiny.gg shows the same number as "N watching".
+ * A live embed's own viewer count from its platform, the number the stream details show as "N Viewers".
+ * Embeds still keep chat's order (most chatters watching first), so the counts can run out of order.
  */
 @Composable
-private fun WatchingCount(watching: Int, color: Color) {
-    Row(Modifier.clearAndSetSemantics { contentDescription = "$watching watching" }, verticalAlignment = Alignment.CenterVertically) {
+private fun ViewerCount(viewers: Int, color: Color) {
+    val label = if (viewers == 1) "1 viewer" else "${viewersFormat.format(viewers)} viewers"
+    Row(Modifier.clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.Visibility, null, tint = color, modifier = Modifier.size(12.dp))
         Spacer(Modifier.width(3.dp))
-        Text(viewersFormat.format(watching), color = color, fontSize = 11.sp, lineHeight = 14.sp)
+        Text(viewersFormat.format(viewers), color = color, fontSize = 11.sp, lineHeight = 14.sp)
     }
 }
 
@@ -654,7 +657,7 @@ fun BrowsePane(
                         thumbnail = e.metadata?.previewUrl,
                         platform = e.platform,
                         live = e.metadata?.live == true,
-                        watching = e.count,
+                        viewers = e.streamViewers,
                         selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true,
                         onClick = { onSelect(e.embed) },
                         onLongClick = onSecondary?.takeIf { e.embed.canPlayInSecondSlot() }?.let { openSecond ->
@@ -793,8 +796,8 @@ private fun ShelfItem(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     live: Boolean = false,
-    /** Chatters watching it, for a top embed. */
-    watching: Int? = null,
+    /** The stream's own viewer count, for a live top embed. */
+    viewers: Int? = null,
     selected: Boolean = false,
     /** A channel's name fits on one line; a video's title is the whole of what it says. */
     titleLines: Int = 1,
@@ -824,7 +827,7 @@ private fun ShelfItem(
             Text(title, color = scheme.onSurface, fontSize = 13.sp, lineHeight = 17.sp, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
         }
     }
-    val count: @Composable (Color) -> Unit = { color -> if (watching != null) WatchingCount(watching, color) }
+    val count: @Composable (Color) -> Unit = { color -> if (viewers != null) ViewerCount(viewers, color) }
     if (card) {
         Column(frame.padding(6.dp)) {
             Box {
@@ -839,7 +842,7 @@ private fun ShelfItem(
                         modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xFFC62828), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
-                if (watching != null) {
+                if (viewers != null) {
                     Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
                         count(Color.White)
                     }
@@ -860,7 +863,7 @@ private fun ShelfItem(
                     Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (watching != null) {
+            if (viewers != null) {
                 Spacer(Modifier.width(8.dp))
                 count(tint.copy(alpha = 0.8f))
             }

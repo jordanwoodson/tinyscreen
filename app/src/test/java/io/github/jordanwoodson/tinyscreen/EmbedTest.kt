@@ -1,6 +1,9 @@
 package io.github.jordanwoodson.tinyscreen
 
 import io.github.jordanwoodson.tinyscreen.stream.Embed
+import io.github.jordanwoodson.tinyscreen.stream.EmbedMediaItem
+import io.github.jordanwoodson.tinyscreen.stream.EmbedMetadata
+import io.github.jordanwoodson.tinyscreen.stream.TopEmbed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -46,5 +49,16 @@ class EmbedTest {
     fun matchingIsCaseInsensitiveExceptYoutube() {
         assertEquals(true, Embed("kick", "Destiny").matches("kick", "destiny"))
         assertEquals(false, Embed("youtube", "AbCdEfGhIjK").matches("youtube", "abcdefghijk"))
+    }
+
+    @Test
+    fun topEmbedShowsTheStreamsViewersOnlyWhileLive() {
+        fun top(live: Boolean?, viewers: Int?) =
+            TopEmbed("kick", "destiny", count = 727, mediaItem = EmbedMediaItem(metadata = EmbedMetadata(live = live, viewers = viewers)))
+        assertEquals(3257, top(live = true, viewers = 3257).streamViewers)
+        assertNull(top(live = false, viewers = 3257).streamViewers)
+        assertNull(top(live = null, viewers = 3257).streamViewers)
+        assertNull(top(live = true, viewers = null).streamViewers)
+        assertNull(TopEmbed("twitch", "chessclub", count = 12).streamViewers)
     }
 }
