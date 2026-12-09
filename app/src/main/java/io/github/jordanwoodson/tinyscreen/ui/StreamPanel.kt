@@ -534,10 +534,23 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 160.dp),
                 )
-                Spacer(Modifier.width(4.dp))
-                Text("${e.count}", color = tint.copy(alpha = 0.75f), fontSize = 11.sp)
+                Spacer(Modifier.width(6.dp))
+                WatchingCount(e.count, tint.copy(alpha = 0.75f))
             }
         }
+    }
+}
+
+/**
+ * How many chatters are watching an embed, with the eye that tells it apart from the name before it
+ * and from the stream's own viewer count. destiny.gg shows the same number as "N watching".
+ */
+@Composable
+private fun WatchingCount(watching: Int, color: Color) {
+    Row(Modifier.clearAndSetSemantics { contentDescription = "$watching watching" }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.Visibility, null, tint = color, modifier = Modifier.size(12.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(viewersFormat.format(watching), color = color, fontSize = 11.sp, lineHeight = 14.sp)
     }
 }
 
@@ -811,15 +824,7 @@ private fun ShelfItem(
             Text(title, color = scheme.onSurface, fontSize = 13.sp, lineHeight = 17.sp, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
         }
     }
-    val count: @Composable (Color) -> Unit = { color ->
-        if (watching != null) {
-            Row(Modifier.clearAndSetSemantics { contentDescription = "$watching watching" }, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Visibility, null, tint = color, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(3.dp))
-                Text(viewersFormat.format(watching), color = color, fontSize = 11.sp, lineHeight = 14.sp)
-            }
-        }
-    }
+    val count: @Composable (Color) -> Unit = { color -> if (watching != null) WatchingCount(watching, color) }
     if (card) {
         Column(frame.padding(6.dp)) {
             Box {

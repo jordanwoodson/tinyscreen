@@ -178,3 +178,70 @@
   changed: settings-look_phone.png
   changed: settings-look_unfolded.png
 
+2026-12-09T17:54Z  Claude Code (9083e4e)
+  why: Top-embeds strip shows the chatters-watching count with the eye icon and grouped number, as the Browse cards do, instead of a bare number after the name
+  changed: blocked_cover.png
+  changed: blocked_phone-dark.png
+  changed: blocked_phone.png
+  changed: chat-only-disconnected_cover.png
+  changed: embed_cover.png
+  changed: embed_phone-dark.png
+  changed: embed_phone.png
+  changed: history_cover.png
+  changed: history-empty_cover.png
+  changed: history-empty_phone-dark.png
+  changed: history-empty_phone.png
+  changed: history_phone-dark.png
+  changed: history_phone.png
+  changed: start_cover.png
+  changed: start-light_phone.png
+  changed: start-nord-dark_phone.png
+  changed: start_phone-dark.png
+  changed: start_phone.png
+  changed: start-warm-light_phone.png
+  removed: blocked_cover.annotated.png
+  removed: blocked_phone.annotated.png
+  removed: blocked_phone-dark.annotated.png
+  removed: blocked_unfolded.annotated.png
+  removed: chat-only-disconnected_cover.annotated.png
+  removed: drawer_cover.annotated.png
+  removed: drawer_phone.annotated.png
+  removed: drawer_phone-dark.annotated.png
+  removed: drawer_unfolded.annotated.png
+  removed: embed_cover.annotated.png
+  removed: embed_phone.annotated.png
+  removed: embed_phone-dark.annotated.png
+  removed: embed_unfolded.annotated.png
+  removed: history_cover.annotated.png
+  removed: history-empty_cover.annotated.png
+  removed: history-empty_phone.annotated.png
+  removed: history-empty_phone-dark.annotated.png
+  removed: history-empty_unfolded.annotated.png
+  removed: history_phone.annotated.png
+  removed: history_phone-dark.annotated.png
+  removed: history_unfolded.annotated.png
+  removed: notification-permission_cover.annotated.png
+  removed: settings_cover.annotated.png
+  removed: settings-look-light_phone.annotated.png
+  removed: settings-look-light_unfolded.annotated.png
+  removed: settings-look_phone.annotated.png
+  removed: settings-look_unfolded.annotated.png
+  removed: settings_phone.annotated.png
+  removed: settings_phone-dark.annotated.png
+  removed: settings-playback_phone.annotated.png
+  removed: settings-playback_unfolded.annotated.png
+  removed: settings_unfolded.annotated.png
+  removed: start-chat-focus_phone.annotated.png
+  removed: start_cover.annotated.png
+  removed: start-left-handed_unfolded.annotated.png
+  removed: start-light_phone.annotated.png
+  removed: start-light_unfolded.annotated.png
+  removed: start-nord-dark_phone.annotated.png
+  removed: start-one-handed_phone.annotated.png
+  removed: start_phone.annotated.png
+  removed: start_phone-dark.annotated.png
+  removed: start-stacked_unfolded.annotated.png
+  removed: start-theater_unfolded.annotated.png
+  removed: start_unfolded.annotated.png
+  removed: start-warm-light_phone.annotated.png
+
