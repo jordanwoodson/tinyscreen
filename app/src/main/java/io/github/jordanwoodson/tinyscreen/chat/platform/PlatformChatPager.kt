@@ -52,6 +52,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -84,6 +85,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -372,15 +375,31 @@ private fun ChatTabStrip(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val density = LocalDensity.current
     var stripWidthDp by remember { mutableStateOf(400.dp) }
-    // A phone-wide column has room for the actions; the tabs shrink to their icons below if needed
-    val showInlineActions = bar.showInlineActions && stripWidthDp >= 300.dp
-    // Shrink the tabs that aren't open to their icons only when their labels would push the last one
-    // out of sight: the menu and the ⋮ button take 80dp, each inline action 40dp more
-    val actionsWidth = 80f + if (showInlineActions) 40f * (2 + if (bar.quickAction != null) 1 else 0) else 0f
-    val compactTabs = tabs.size > 1 && tabs.sumOf { estimatedTabWidthDp(it).toDouble() } + 4f * (tabs.size - 1) >
-        stripWidthDp.value - actionsWidth
     val onDgg = tabs.getOrNull(selected) is ChatTab.Dgg
     val dgg = bar.dgg.takeIf { onDgg }
+    val reconnect = bar.onReconnect.takeIf { onDgg }
+    val hasMenu = tabMenu != null || reconnect != null || dgg != null || bar.items.isNotEmpty()
+    // Every tab stays in sight: first the tabs that aren't open shrink to their icons, then Whispers
+    // and Users move into the ⋮ menu. Labels are measured at the current font size.
+    val labelStyle = LocalTextStyle.current.merge(TextStyle(fontSize = TAB_LABEL_SIZE))
+    val measurer = rememberTextMeasurer()
+    val labelWidths = remember(tabs, labelStyle, density) {
+        tabs.map { tab -> with(density) { measurer.measure(tabLabel(tab), labelStyle, maxLines = 1).size.width.toDp().value } }
+    }
+    val fit = fitChatStrip(
+        stripWidth = stripWidthDp.value,
+        fullTabs = tabs.indices.sumOf { i -> tabChipWidthDp(tabs[i], labelWidths[i], iconOnly = false, maxLabel = 140f).toDouble() }.toFloat(),
+        compactTabs = tabs.indices.sumOf { i ->
+            tabChipWidthDp(tabs[i], labelWidths[i], iconOnly = i != selected && tabHasIcon(tabs[i]), maxLabel = 96f).toDouble()
+        }.toFloat(),
+        gaps = 4f * (tabs.size - 1).coerceAtLeast(0),
+        fixedActions = 40f + (if (hasMenu) 40f else 0f) + if (bar.showInlineActions && bar.quickAction != null) 40f else 0f,
+        dggActions = if (dgg != null) 40f * (1 + if (dgg.onUsers != null) 1 else 0) else 0f,
+        // A phone-wide column has room for the actions
+        canInline = bar.showInlineActions && stripWidthDp >= 300.dp,
+    )
+    val showInlineActions = fit.inlineActions
+    val compactTabs = tabs.size > 1 && fit.compactTabs
     Row(
         Modifier
             .fillMaxWidth()
@@ -425,8 +444,6 @@ private fun ChatTabStrip(
         }
         var open by remember { mutableStateOf(false) }
         val dismiss = { open = false }
-        val reconnect = bar.onReconnect.takeIf { onDgg }
-        val hasMenu = tabMenu != null || reconnect != null || dgg != null || bar.items.isNotEmpty()
         if (hasMenu) {
             Box {
                 val showDotOnMore = dgg != null && !showInlineActions && dgg.unreadWhispers > 0
@@ -498,8 +515,41 @@ private fun tabLabel(tab: ChatTab): String = when (tab) {
     is ChatTab.Platform -> tab.label
 }
 
-/** A tab chip's width with its full label: padding, icon and about 6.5dp a character of 12sp text, at most 140dp. */
-private fun estimatedTabWidthDp(tab: ChatTab): Float = 37f + minOf(tabLabel(tab).length * 6.5f, 140f)
+private val TAB_LABEL_SIZE = 12.sp
+
+private fun tabHasIcon(tab: ChatTab): Boolean = tab !is ChatTab.Platform || platformIcon(tab.platform) != null
+
+/**
+ * The room a [TabChip] takes, in dp: 9dp padding each side, the 14dp icon, 5dp before a label of
+ * [labelWidth] (cut at [maxLabel]), and never under the 48dp touch target.
+ */
+private fun tabChipWidthDp(tab: ChatTab, labelWidth: Float, iconOnly: Boolean, maxLabel: Float): Float {
+    val icon = if (tabHasIcon(tab)) 14f else 0f
+    val label = if (iconOnly) 0f else 5f + minOf(labelWidth, maxLabel)
+    return maxOf(48f, 18f + icon + label)
+}
+
+/** Whether the DGG icons stay on the strip beside the tabs, and whether the tabs shrink to their icons. */
+internal data class ChatStripFit(val inlineActions: Boolean, val compactTabs: Boolean)
+
+/**
+ * Fits the chat tabs and the strip's buttons into [stripWidth] (all in dp). [fixedActions] always
+ * show (menu, ⋮, quick action); [dggActions] (Whispers, Users) move into the ⋮ menu when even the
+ * shrunken tabs wouldn't fit beside them, and the tabs keep their labels when there's room for them.
+ */
+internal fun fitChatStrip(
+    stripWidth: Float,
+    fullTabs: Float,
+    compactTabs: Float,
+    gaps: Float,
+    fixedActions: Float,
+    dggActions: Float,
+    canInline: Boolean,
+): ChatStripFit {
+    val room = stripWidth - fixedActions - gaps
+    val inline = canInline && compactTabs <= room - dggActions
+    return ChatStripFit(inline, fullTabs > room - if (inline) dggActions else 0f)
+}
 
 @Composable
 private fun TabChip(tab: ChatTab, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
@@ -508,7 +558,7 @@ private fun TabChip(tab: ChatTab, selected: Boolean, compact: Boolean, onClick: 
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     val label = tabLabel(tab)
     // In a narrow column the tabs that aren't open show only their icon, so every tab stays in sight
-    val iconOnly = compact && !selected && (tab !is ChatTab.Platform || platformIcon(tab.platform) != null)
+    val iconOnly = compact && !selected && tabHasIcon(tab)
     Row(
         Modifier
             .bringIntoViewRequester(bring)
@@ -531,7 +581,7 @@ private fun TabChip(tab: ChatTab, selected: Boolean, compact: Boolean, onClick: 
             Text(
                 label,
                 color = fg,
-                fontSize = 12.sp,
+                fontSize = TAB_LABEL_SIZE,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = if (compact) 96.dp else 140.dp),

@@ -1,3 +1,3 @@
 {"type":"dggApi:youtubeVods","data":[{"id":"afternoon","platform":"youtube","title":"The afternoon stream","embedUrl":"https://www.destiny.gg/bigscreen#youtube/afternoon"}]}
-{"type":"dggApi:embeds","data":[{"platform":"youtube","id":"discussion","count":42,"mediaItem":{"metadata":{"displayName":"Studio","title":"Studio discussion"}}},{"platform":"twitch","id":"chessclub","count":12,"mediaItem":{"metadata":{"live":true,"viewers":2603}}}]}
+{"type":"dggApi:embeds","data":[{"platform":"youtube","id":"discussion","count":42,"mediaItem":{"metadata":{"displayName":"Studio","title":"Studio discussion","live":true,"viewers":2603}}},{"platform":"twitch","id":"chessclub","count":12}]}
 {"type":"dggApi:bannedEmbeds","data":[{"platform":"youtube","name":"unavailable","reason":"This video is restricted."}]}

@@ -2,11 +2,13 @@ package io.github.jordanwoodson.tinyscreen
 
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatLookup
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatLookupResult
+import io.github.jordanwoodson.tinyscreen.chat.platform.ChatStripFit
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatTab
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatTabOptions
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatUrls
 import io.github.jordanwoodson.tinyscreen.chat.platform.ChatUrls.Navigation
 import io.github.jordanwoodson.tinyscreen.chat.platform.PlatformChats
+import io.github.jordanwoodson.tinyscreen.chat.platform.fitChatStrip
 import io.github.jordanwoodson.tinyscreen.stream.EmbedMediaItem
 import io.github.jordanwoodson.tinyscreen.stream.EmbedMetadata
 import io.github.jordanwoodson.tinyscreen.stream.Embed
@@ -258,5 +260,22 @@ class PlatformChatTest {
         assertEquals(facebook, BigscreenViewModel.selectLive(entries, "facebook", PlatformPreference.Kick, emptySet()))
         // Automatic failover still moves off the session platform if it fails
         assertEquals(kick, BigscreenViewModel.selectLive(entries, "facebook", PlatformPreference.Auto, setOf(facebook.liveEmbed()!!)))
+    }
+
+    @Test
+    fun chatStripKeepsEveryTabInSight() {
+        fun fit(width: Float, full: Float, compact: Float, canInline: Boolean = true) =
+            fitChatStrip(width, full, compact, gaps = 8f, fixedActions = 80f, dggActions = 80f, canInline = canInline)
+        // A phone: DGG, Kick and "YouTube · Studio" with their labels beside Whispers and Users
+        assertEquals(ChatStripFit(inlineActions = true, compactTabs = false), fit(width = 443f, full = 260f, compact = 160f))
+        // The cover screen: the tabs that aren't open shrink to their icons, the actions stay
+        assertEquals(ChatStripFit(inlineActions = true, compactTabs = true), fit(width = 400f, full = 260f, compact = 160f))
+        // Chat beside the video unfolded (310dp): even icons don't fit beside Whispers and Users, so
+        // those move into the ⋮ menu rather than a tab sliding under them
+        assertEquals(ChatStripFit(inlineActions = false, compactTabs = true), fit(width = 310f, full = 260f, compact = 160f))
+        // With the actions in the menu, labels come back when they fit
+        assertEquals(ChatStripFit(inlineActions = false, compactTabs = false), fit(width = 310f, full = 200f, compact = 200f))
+        // Under 300dp the actions are always in the menu
+        assertEquals(ChatStripFit(inlineActions = false, compactTabs = false), fit(width = 290f, full = 100f, compact = 100f, canInline = false))
     }
 }
