@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -515,8 +517,12 @@ fun TopEmbedsRow(embeds: List<TopEmbed>, current: Embed?, onSelect: (Embed) -> U
         embeds.forEach { e ->
             val selected = current?.matches(e.platform, e.mediaItem?.identifier?.mediaId ?: e.id) == true
             val tint = if (selected) scheme.onSurface else scheme.onSurfaceVariant
+            // The open embed scrolls into sight, as the open chat tab does
+            val bring = remember { BringIntoViewRequester() }
+            LaunchedEffect(selected) { if (selected) bring.bringIntoView() }
             Row(
                 Modifier
+                    .bringIntoViewRequester(bring)
                     .heightIn(min = 32.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent)
