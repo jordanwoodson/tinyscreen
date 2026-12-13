@@ -131,9 +131,20 @@ class MainActivity : ComponentActivity(), HostActions {
     }
 
     private var leftPipAt = 0L
+    private var pipExitPending = false
 
     private val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
-        if (inPip.value && !info.isInPictureInPictureMode) leftPipAt = System.currentTimeMillis()
+        if (info.isInPictureInPictureMode) {
+            pipExitPending = false
+        } else if (inPip.value) {
+            leftPipAt = System.currentTimeMillis()
+            // Android can report the exit before or after onStop. Expanding instead resumes us.
+            when (lifecycle.currentState) {
+                Lifecycle.State.CREATED -> if (!isChangingConfigurations) onPipDismissed()
+                Lifecycle.State.STARTED -> pipExitPending = true
+                else -> Unit
+            }
+        }
         inPip.value = info.isInPictureInPictureMode
         graph.chatNotifications.inPip = info.isInPictureInPictureMode
         updateWindowState(resources.configuration)
@@ -149,6 +160,7 @@ class MainActivity : ComponentActivity(), HostActions {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        inPip.value = isInPictureInPictureMode
         updateWindowState(resources.configuration)
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             cutouts.value = insets.displayCutout?.boundingRects.orEmpty()
@@ -248,20 +260,34 @@ class MainActivity : ComponentActivity(), HostActions {
         webEmbed.onForeground()
     }
 
+    override fun onResume() {
+        super.onResume()
+        pipExitPending = false
+    }
+
+    private fun onPipDismissed() {
+        pipExitPending = false
+        immersive = false
+        graph.player.stopForLaterResume()
+        stopService(Intent(this, PlaybackService::class.java))
+        webEmbed.onBackground()
+    }
+
     override fun onStop() {
         super.onStop()
         orientationListener?.disable()
-        val settings = graph.settings.settings.value
-        // Swiping the PiP window away stops the activity right after it leaves PiP: treat that as "close"
-        val pipDismissed = System.currentTimeMillis() - leftPipAt < 1_500
-        if (pipDismissed || (!settings.backgroundPlayback && !isInPictureInPictureMode && !isChangingConfigurations)) {
-            graph.player.pause()
-            graph.ttsPlayer.stop()
+        if (!isChangingConfigurations) {
+            if (pipExitPending || (inPip.value && isFinishing)) {
+                onPipDismissed()
+            } else if (!isInPictureInPictureMode) {
+                if (!graph.settings.settings.value.backgroundPlayback) {
+                    graph.player.pause()
+                    graph.ttsPlayer.stop()
+                }
+                // A web player has no media notification to stop it from.
+                webEmbed.onBackground()
+            }
         }
-        // Fullscreen is kept for a return from PiP, not for the next time the app is opened
-        if (pipDismissed) immersive = false
-        // A web player has no media notification to stop it from, so it never plays in the background
-        if (!isInPictureInPictureMode && !isChangingConfigurations) webEmbed.onBackground()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
     }

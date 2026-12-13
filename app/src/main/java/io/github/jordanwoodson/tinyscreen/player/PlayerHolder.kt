@@ -292,10 +292,7 @@ class PlayerHolder(
 
     private val _stopAllPlayback = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    /**
-     * Fires when all of the app's playback has to stop (the sleep timer ran out): the main player
-     * stops itself; web players, TTS clips and the second stream listen for it.
-     */
+    /** Web players, TTS clips and the second stream also stop when PiP closes or the sleep timer expires. */
     val stopAllPlayback: SharedFlow<Unit> = _stopAllPlayback.asSharedFlow()
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -715,7 +712,7 @@ class PlayerHolder(
         else -> false
     }
 
-    /** Play from the controls, picking up again after the sleep timer stopped playback. */
+    /** Play from the controls, picking up again after [stopForLaterResume]. */
     fun resume() {
         when (player.playbackState) {
             Player.STATE_IDLE -> {
@@ -876,17 +873,19 @@ class PlayerHolder(
         _sleepTimerMinutes.value = minutes
         sleepJob = scope.launch {
             delay(minutes * 60_000L)
-            // Stop rather than pause: a paused live stream keeps reloading its playlist all night,
-            // and the media notification goes away. Play (resume()) picks up at the live edge.
-            retryJob?.cancel()
-            upgradeJob?.cancel()
-            pause()
-            player.stop()
             _sleepTimerEndsAt.value = null
             _sleepTimerMinutes.value = 0
-            // Web players and TTS clips aren't this player: they stop on the signal
-            _stopAllPlayback.tryEmit(Unit)
+            stopForLaterResume()
         }
+    }
+
+    /** Stop playlist reloads and the media notification. [resume] keeps a VOD's position or goes live. */
+    fun stopForLaterResume() {
+        retryJob?.cancel()
+        upgradeJob?.cancel()
+        pause()
+        player.stop()
+        _stopAllPlayback.tryEmit(Unit)
     }
 
     // --- Live & seek helpers ---
