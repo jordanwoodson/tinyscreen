@@ -13,3 +13,5 @@ local.properties
 key.properties
 *.jks
 *.keystore
+# scripts/screenshots writes these to app/build; only the PNGs are references
+screenshots/reference/*.uitree.json
